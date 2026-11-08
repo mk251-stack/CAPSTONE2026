@@ -1,4 +1,4 @@
-"""Inventory accounting interface using exact share quantities."""
+"""Signed buying-requirement accounting for the central desk."""
 
 from decimal import Decimal
 
@@ -8,10 +8,10 @@ def update_inventory(
     residual_net_order: Decimal,
     exchange_trade: Decimal,
 ) -> Decimal:
-    """Return the next desk inventory after interval activity.
+    """Return the desk's remaining buying requirement after this decision.
 
-    TODO: Confirm event timing and the desk-inventory sign convention before
-    implementing this transition. Inputs use Decimal share quantities, matching
-    the shared order model's exact quantity representation.
+    A positive requirement means the desk is short. Net trader buys and
+    external buys are both positive, in shares. Process trader fills before
+    the external action. The policy or simulator checks trading limits.
     """
-    raise NotImplementedError("Inventory accounting convention is not finalized.")
+    return current_inventory + residual_net_order - exchange_trade
