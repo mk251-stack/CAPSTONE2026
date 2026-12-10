@@ -53,3 +53,11 @@ Reproduce:
 python -m unittest discover -s tests -p 'test_p*.py' -v
 python -m experiments.p2_experiments --replications 1000 --sensitivity-days 1000 --output results/tables/p1_p2_comparison
 ```
+
+## Analysis, sensitivity and handoff
+
+* Report: `notebooks/p2_analysis_report.ipynb` (reliability, metrics, figures, robustness, sensitivity).
+* Sensitivity (1,000 baseline days, one parameter changed at a time): P2 saves
+  24%-38% of P1 cost across fee 0.15-0.6 and alpha 0.01-0.04, and 22%-51% across
+  impact memory of 10 to 0 buckets; it is cheaper on at least 89% of days in every setting.
+* How to re-run everything, what to do when data changes, and how to add P3: `docs/P2_HANDOFF.md`.
