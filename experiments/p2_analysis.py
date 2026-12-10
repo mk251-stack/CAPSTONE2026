@@ -45,7 +45,8 @@ from src.strategies.p2_netting import run_p2  # noqa: E402
 
 # Fixed colour per model (reference categorical palette, slots 1-5): a model keeps its
 # colour whatever else is plotted.
-COLORS = {"P1": "#257de0", "P2": "#f47230", "P3": "#00b894", "P4": "#f2a600", "P5": "#ee7fac"}
+COLORS = {"P1": "#257de0", "P2": "#f47230", "P3": "#00b894", "P2_inv": "#f2a600", "P2_inv_long": "#ee7fac",
+          "P4": "#6a4ce2"}
 FALLBACK = ["#6a4ce2", "#008a17", "#ec4647"]
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 CASES = [("cv_low", 0.25), ("baseline", 0.5), ("cv_high", 1.0)]
