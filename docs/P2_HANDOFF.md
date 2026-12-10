@@ -11,8 +11,8 @@ repository root, on a branch that contains both PR #4 (P1) and PR #5 (P2).
 | `src/strategies/p2_netting.py` | P2 model: `run_p2(scenario, reference_price)` returns `(buckets, trades)` |
 | `experiments/p2_experiments.py` | Adds P2 to Liam's runner (`experiments/p1_experiments.py`) without editing it |
 | `experiments/p2_analysis.py` | Metrics and figures for any set of models, any baseline |
-| `src/strategies/p2_inventory.py` | P2_inv: desk may hold a long position (0 to L), paying a holding cost |
-| `experiments/p2_inventory_experiments.py` | Runs P1, P2, P2_inv; `--sweep` scans the limit L and holding cost h |
+| `src/strategies/p2_inventory.py` | P2_inv: desk may hold a long position (0 to L), never short |
+| `experiments/p2_inventory_experiments.py` | Runs P1, P2, P2_inv; `--sweep` scans the limit L |
 | `experiments/p2_sensitivity.py` | Re-runs with fee, alpha or impact memory changed |
 | `notebooks/p2_analysis_report.ipynb` | Full written report with all figures |
 | `tests/test_p2_*.py`, `tests/test_policy_analysis.py` | Checks for all of the above |
@@ -100,7 +100,6 @@ docstring has the matching analysis command.
 * Impact convention for all models (see notebook Section 4.1: P2 saves 21% to 55%
   of P1 cost depending on the choice).
 * Cost allocation rule to trader types (provisional; see `docs/P2_NETTING.md`).
-* Whether the P2 desk may hold inventory, the limit L and the holding cost h, for the
-  final comparison (defaults L = 10,000 shares, h ~ 0.025 cents/share/bucket, set in
-  `experiments/p2_inventory_experiments.py` and `src/strategies/p2_inventory.py`).
-  P3 should use the same holding cost.
+* Whether the P2 desk may hold inventory, and the limit L (default 10,000 shares,
+  set in `experiments/p2_inventory_experiments.py`), or another rule on inventory
+  accumulation, for the final comparison. P3 should use the same I >= 0 rule.
