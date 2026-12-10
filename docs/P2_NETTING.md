@@ -62,29 +62,31 @@ python -m experiments.p2_experiments --replications 1000 --sensitivity-days 1000
   impact memory of 10 to 0 buckets; it is cheaper on at least 89% of days in every setting.
 * How to re-run everything, what to do when data changes, and how to add P3: `docs/P2_HANDOFF.md`.
 
-## Extension: desk inventory (P2_inv, P2_inv_long)
+## Extension: desk inventory (P2_inv)
 
-`src/strategies/p2_inventory.py` lets the desk carry a position between buckets.
-Every trader's piece is still filled in its own bucket, from the desk's book; the
-desk trades on the exchange only to keep its position in a band, -L to +L
-(`P2_inv`, shorts allowed) or 0 to +L (`P2_inv_long`, I >= 0). The band shrinks to
-zero over the last K buckets, so the desk ends the day flat. L = 0 is exactly P2.
+`src/strategies/p2_inventory.py` lets the desk carry a long position between
+buckets: never short (I >= 0), at most L shares, shrinking to zero over the last K
+buckets so the desk ends the day flat. Every trader's piece is still filled in its
+own bucket, from the desk's book. Each share held costs h cents per bucket; the
+default h ~ 0.025 is financing at 5% a year on a $100 share (our assumption).
+L = 0 is exactly P2.
 
 Baseline case, L = 10,000 shares, K = 6, seeds 1-1,000 (all runner checks passed):
 
-| Policy | Mean $/day | vs P2 | vs P1 | Days cheaper than P2 | Exchange shares/day |
-|---|---:|---:|---:|---:|---:|
-| P2 | 2,991.74 | - | 30% | - | 134,529 |
-| P2_inv (short allowed) | 1,879.07 | -37% | -56% | 97.9% | 62,022 |
-| P2_inv_long (I >= 0) | 2,225.93 | -26% | -48% | 96.8% | 76,160 |
+| Policy | Mean $/day | Holding $/day | vs P2 | vs P1 | Days cheaper than P2 | Exchange shares/day |
+|---|---:|---:|---:|---:|---:|---:|
+| P2 | 2,991.74 | 0 | - | -30% | - | 134,529 |
+| P2_inv | 2,316.49 | 90.56 | -23% | -46% | 94.6% | 76,160 |
 
-Cost falls as L grows up to about 20,000 shares, then rises because the closing
-unwind becomes large. Holding is free here (constant price), so these savings are
-an upper bound. Notebook Section 5 has the sweep and figures.
+Cheapest limit by holding cost: 20,000 shares at the financing rate (25% below P2),
+10,000 at 4x (13%), 2,500 at 10x (2%). Notebook Section 5 has the sweep and figures.
+
+Liam's runner requires total = fees + impacts, so `p2_inventory_experiments`
+wraps its `summarize_run` (without editing it): holding cost is checked
+separately, then added to the total and reported as `holding_cost_dollars`.
 
 ```bash
 python -m experiments.p2_inventory_experiments --sweep --days 1000
 python -m experiments.p2_inventory_experiments --replications 1000 --sensitivity-days 1000 \
     --output results/tables/p2_inventory_comparison
 ```
-
