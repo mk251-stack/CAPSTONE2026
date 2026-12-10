@@ -1,0 +1,30 @@
+{
+  "created_utc": "2026-12-06T02:04:27.816747+00:00",
+  "python": "3.14.2",
+  "arguments": {
+    "replications": 1000,
+    "sensitivity_days": 1000,
+    "first_seed": 1,
+    "reference_price": 100.0,
+    "output": "results/tables/p1_final",
+    "cases": [
+      "baseline",
+      "cv_low",
+      "cv_high"
+    ]
+  },
+  "policies": [
+    "P1"
+  ],
+  "fee_cents_per_share": 0.3,
+  "impact_coefficient": 0.02,
+  "recovery_buckets": 6,
+  "source_sha256": {
+    "/workspaces/CAPSTONE2026/experiments/p1_experiments.py": "80a81b6e513cf8b05578ecc73f350835279573e9d4b2f781edcb54cc320d4578",
+    "src/strategies/p1_baseline.py": "da0d382a6b7b7be0cbcb9c9720bcbe70177d2c6cda1f88d7b2ba2c8d5254e102",
+    "src/simulation/models.py": "c92c1865c5cd03b7bc47a3c54bf8260ae8f69bfd987d21fdb702b6b34d4419d4"
+  },
+  "confidence_interval": "mean +/- 1.96 * sample SD / sqrt(n); approximate 95%",
+  "elapsed_seconds": 98.18805482900007,
+  "failed_runs": 0
+}
