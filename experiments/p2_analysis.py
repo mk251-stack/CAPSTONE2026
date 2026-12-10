@@ -45,8 +45,8 @@ from src.strategies.p2_netting import run_p2  # noqa: E402
 
 # Fixed colour per model (reference categorical palette, slots 1-5): a model keeps its
 # colour whatever else is plotted.
-COLORS = {"P1": "#257de0", "P2": "#f47230", "P3": "#00b894", "P2_inv": "#f2a600", "P2_inv_long": "#ee7fac",
-          "P4": "#6a4ce2"}
+COLORS = {"P1": "#257de0", "P2": "#f47230", "P3": "#00b894", "P2_inv": "#f2a600", "P4": "#ee7fac",
+          "P5": "#6a4ce2"}
 FALLBACK = ["#6a4ce2", "#008a17", "#ec4647"]
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
 CASES = [("cv_low", 0.25), ("baseline", 0.5), ("cv_high", 1.0)]
@@ -249,14 +249,22 @@ def _offsets(n: int, width: float = 0.8):
     return [(i - (n - 1) / 2) * w for i in range(n)], w * 0.95
 
 
+def components(daily) -> list[tuple[str, str]]:
+    """Cost components to show; holding cost only when some policy pays it."""
+    if "holding_cost_dollars" in daily and daily.holding_cost_dollars.fillna(0).abs().sum() > 0:
+        return COMPONENTS[:3] + [("holding_cost_dollars", "Holding")] + COMPONENTS[3:]
+    return COMPONENTS
+
+
 def fig_components(daily, out, policies=("P1", "P2")):
     base = daily[daily.case == "baseline"]
-    fig, ax = plt.subplots(figsize=(6.8, 3.6))
-    x = np.arange(len(COMPONENTS))
+    comps = components(daily)
+    fig, ax = plt.subplots(figsize=(6.8 + 0.8 * (len(comps) - 4), 3.6))
+    x = np.arange(len(comps))
     offs, w = _offsets(len(policies))
     for off, pol in zip(offs, policies):
         d = base[base.policy == pol]
-        stats = [ci(d[c]) for c, _ in COMPONENTS]
+        stats = [ci(d[c].fillna(0)) for c, _ in comps]
         means = [s[0] for s in stats]
         err = [[s[0] - s[1] for s in stats], [s[2] - s[0] for s in stats]]
         ax.bar(x + off, means, w, color=color(pol, policies), label=pol, yerr=err,
@@ -265,7 +273,7 @@ def fig_components(daily, out, policies=("P1", "P2")):
         labelled = list(zip(x + off, means)) if len(policies) <= 2 else [(x[-1] + off, means[-1])]
         for xi, mv in labelled:
             ax.text(xi, mv + 60, f"${mv:,.0f}", ha="center", va="bottom", fontsize=7, color=INK)
-    ax.set_xticks(x, [label for _, label in COMPONENTS])
+    ax.set_xticks(x, [label for _, label in comps])
     ax.set_ylabel("Mean cost per day ($)")
     ax.set_title(f"Mean daily cost by component, baseline case ({base.seed.nunique():,} days)")
     ax.legend(loc="upper left", ncol=len(policies))
@@ -499,7 +507,9 @@ def metric_table(daily, types, policies=("P1", "P2"), baseline="P1") -> pd.DataF
                 "failed_days": int((p.status != "ok").sum()) if "status" in p else 0,
                 "cost_per_day": p.total_cost_dollars.mean(), "cost_sd": p.total_cost_dollars.std(),
                 "fees": p.fee_dollars.mean(), "current_impact": p.current_impact_cost_dollars.mean(),
-                "old_impact": p.old_impact_cost_dollars.mean(), "cost_bps": p.cost_basis_points.mean(),
+                "old_impact": p.old_impact_cost_dollars.mean(),
+                "holding": p.holding_cost_dollars.fillna(0).mean() if "holding_cost_dollars" in p else 0.0,
+                "cost_bps": p.cost_basis_points.mean(),
                 "netting_rate_pct": 100 * p.netting_rate.mean(), "external_shares": p.external_shares.mean(),
             }
             for ref in dict.fromkeys([baseline, "P1"]):
