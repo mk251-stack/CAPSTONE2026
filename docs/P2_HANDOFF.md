@@ -11,6 +11,8 @@ repository root, on a branch that contains both PR #4 (P1) and PR #5 (P2).
 | `src/strategies/p2_netting.py` | P2 model: `run_p2(scenario, reference_price)` returns `(buckets, trades)` |
 | `experiments/p2_experiments.py` | Adds P2 to Liam's runner (`experiments/p1_experiments.py`) without editing it |
 | `experiments/p2_analysis.py` | Metrics and figures for any set of models, any baseline |
+| `src/strategies/p2_inventory.py` | P2 variant whose desk may hold inventory (band of +/- L, or 0 to L) |
+| `experiments/p2_inventory_experiments.py` | Runs P1, P2, P2_inv, P2_inv_long; `--sweep` scans the limit L |
 | `experiments/p2_sensitivity.py` | Re-runs with fee, alpha or impact memory changed |
 | `notebooks/p2_analysis_report.ipynb` | Full written report with all figures |
 | `tests/test_p2_*.py`, `tests/test_policy_analysis.py` | Checks for all of the above |
@@ -23,6 +25,7 @@ python -m experiments.p2_experiments --replications 1000 --sensitivity-days 1000
     --output results/tables/p1_p2_comparison
 python -m experiments.p2_analysis --input results/tables/p1_p2_comparison
 python -m experiments.p2_sensitivity --days 1000
+python -m experiments.p2_inventory_experiments --sweep --days 1000
 jupyter nbconvert --to notebook --execute --inplace notebooks/p2_analysis_report.ipynb
 ```
 
@@ -88,8 +91,14 @@ Then:
 If the runner reports a failed check for P3 (shares not filled, costs not adding
 up), the problem is in P3's output, not in the analysis.
 
+For the inventory variants, `python -m experiments.p2_inventory_experiments`
+takes the same arguments as the runner and adds P2_inv and P2_inv_long; its
+docstring has the matching analysis command.
+
 ## Open decisions (not P2 code)
 
 * Impact convention for all models (see notebook Section 4.1: P2 saves 21% to 55%
   of P1 cost depending on the choice).
 * Cost allocation rule to trader types (provisional; see `docs/P2_NETTING.md`).
+* Whether the P2 desk may hold inventory, and the limit L, for the final comparison
+  (default L = 10,000 shares, set in `experiments/p2_inventory_experiments.py`).

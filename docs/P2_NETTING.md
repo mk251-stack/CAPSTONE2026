@@ -61,3 +61,30 @@ python -m experiments.p2_experiments --replications 1000 --sensitivity-days 1000
   24%-38% of P1 cost across fee 0.15-0.6 and alpha 0.01-0.04, and 22%-51% across
   impact memory of 10 to 0 buckets; it is cheaper on at least 89% of days in every setting.
 * How to re-run everything, what to do when data changes, and how to add P3: `docs/P2_HANDOFF.md`.
+
+## Extension: desk inventory (P2_inv, P2_inv_long)
+
+`src/strategies/p2_inventory.py` lets the desk carry a position between buckets.
+Every trader's piece is still filled in its own bucket, from the desk's book; the
+desk trades on the exchange only to keep its position in a band, -L to +L
+(`P2_inv`, shorts allowed) or 0 to +L (`P2_inv_long`, I >= 0). The band shrinks to
+zero over the last K buckets, so the desk ends the day flat. L = 0 is exactly P2.
+
+Baseline case, L = 10,000 shares, K = 6, seeds 1-1,000 (all runner checks passed):
+
+| Policy | Mean $/day | vs P2 | vs P1 | Days cheaper than P2 | Exchange shares/day |
+|---|---:|---:|---:|---:|---:|
+| P2 | 2,991.74 | - | 30% | - | 134,529 |
+| P2_inv (short allowed) | 1,879.07 | -37% | -56% | 97.9% | 62,022 |
+| P2_inv_long (I >= 0) | 2,225.93 | -26% | -48% | 96.8% | 76,160 |
+
+Cost falls as L grows up to about 20,000 shares, then rises because the closing
+unwind becomes large. Holding is free here (constant price), so these savings are
+an upper bound. Notebook Section 5 has the sweep and figures.
+
+```bash
+python -m experiments.p2_inventory_experiments --sweep --days 1000
+python -m experiments.p2_inventory_experiments --replications 1000 --sensitivity-days 1000 \
+    --output results/tables/p2_inventory_comparison
+```
+
