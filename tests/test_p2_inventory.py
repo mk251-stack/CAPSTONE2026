@@ -1,4 +1,4 @@
-"""P2 with desk inventory: nests P2, never goes short, ends flat, charges holding cost, and reconciles."""
+"""P2 with desk inventory: nests P2, never goes short, ends flat, and reconciles."""
 
 import math
 import unittest
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from src.simulation import OrderSide
 from src.strategies.p1_baseline import generate_schedule
-from src.strategies.p2_inventory import HOLDING_COST, band, run_p2_inventory
+from src.strategies.p2_inventory import band, run_p2_inventory
 from src.strategies.p2_netting import run_p2
 
 
@@ -32,18 +32,17 @@ class TestP2Inventory(unittest.TestCase):
         for ra, rb in zip(a, b):
             for k in ("external_buy_shares", "external_sell_shares", "total_cost_dollars", "matched_shares_one_side"):
                 self.assertTrue(math.isclose(ra[k], rb[k], abs_tol=1e-9), k)
-            self.assertEqual(rb["holding_cost_dollars"], 0.0)
         for ra, rb in zip(ta, tb):
             self.assertTrue(math.isclose(ra["total_cost_dollars"], rb["total_cost_dollars"], abs_tol=1e-12))
 
-    def test_seller_then_buyer_is_crossed_and_pays_only_holding(self):
+    def test_seller_then_buyer_is_crossed_at_no_cost(self):
         # A seller now, a buyer next bucket: the desk holds 100 shares for one bucket.
         scenario = day([order("F1-01", S, 100)], [order("F2-01", B, 100)], [])
-        buckets, trades = run_p2_inventory(scenario, limit=500, unwind=1, holding_cost=0.03)
+        buckets, trades = run_p2_inventory(scenario, limit=500, unwind=1)
         self.assertEqual([r["desk_inventory_end"] for r in buckets], [100.0, 0.0, 0.0])
         self.assertEqual(sum(r["external_buy_shares"] + r["external_sell_shares"] for r in buckets), 0.0)
-        self.assertTrue(math.isclose(sum(r["total_cost_dollars"] for r in buckets), 100 * 0.03 / 100))
-        self.assertTrue(math.isclose(sum(r["holding_cost_dollars"] for r in trades), 0.03))
+        self.assertEqual(sum(r["total_cost_dollars"] for r in buckets), 0.0)
+        self.assertEqual(sum(r["matched_shares_one_side"] for r in buckets), 100.0)
 
     def test_buyer_first_goes_to_the_exchange_because_no_short(self):
         scenario = day([order("F2-01", B, 100)], [order("F1-01", S, 100)], [])
@@ -61,15 +60,8 @@ class TestP2Inventory(unittest.TestCase):
         net = sum(r["external_buy_shares"] - r["external_sell_shares"] for r in buckets)
         demand = sum(float(o.signed_quantity) for slot in scenario.orders_by_interval for o in slot)
         self.assertTrue(math.isclose(net, demand, abs_tol=1e-6))
-        for k in ("holding_cost_dollars", "total_cost_dollars"):
-            self.assertTrue(math.isclose(sum(r[k] for r in buckets), sum(r[k] for r in trades), rel_tol=1e-10))
-
-    def test_holding_cost_is_h_times_shares_held(self):
-        scenario = generate_schedule(4, 0.5)[1]
-        buckets, _ = run_p2_inventory(scenario, limit=3000, holding_cost=HOLDING_COST)
-        held = sum(r["desk_inventory_end"] for r in buckets)
-        self.assertTrue(math.isclose(sum(r["holding_cost_dollars"] for r in buckets), HOLDING_COST * held / 100))
-        self.assertTrue(0.025 < HOLDING_COST < 0.026)
+        self.assertTrue(math.isclose(sum(r["total_cost_dollars"] for r in buckets),
+                                     sum(r["total_cost_dollars"] for r in trades), rel_tol=1e-10))
 
     def test_cost_with_no_same_side_trader_is_shared_over_the_day(self):
         scenario = day([order("F1-01", S, 300)], [order("F2-01", B, 50)])
@@ -95,18 +87,15 @@ class TestP2Inventory(unittest.TestCase):
         self.assertEqual(band(75, 78, 5000, 6), 2500.0)
         self.assertEqual(band(10, 78, 5000, 6), 5000.0)
 
-    def test_runner_accepts_it_with_holding_cost(self):
+    def test_runner_accepts_it_unchanged(self):
         from experiments import p1_experiments as runner
         from experiments import p2_inventory_experiments as E
         originals, scenario = generate_schedule(5, 0.5)
         expected = sum(float(o.quantity) for slot in scenario.orders_by_interval for o in slot)
         buckets, trades = E.p2_inv_adapter(originals, scenario, 100.0)
-        result = E.summarize_with_holding(buckets, trades, scenario, 100.0, expected)
-        self.assertGreater(result["holding_cost_dollars"], 0)
+        result = runner.summarize_run(buckets, trades, scenario, 100.0, expected)
         self.assertTrue(math.isclose(result["total_cost_dollars"], sum(r["total_cost_dollars"] for r in buckets)))
-        # P1 and P2 pass through unchanged, with zero holding cost.
-        p1 = E.summarize_with_holding(*runner.POLICIES["P1"](originals, scenario, 100.0), scenario, 100.0, expected)
-        self.assertEqual(p1["holding_cost_dollars"], 0.0)
+        self.assertGreater(result["netting_rate"], 0.67)
 
 
 if __name__ == "__main__":
