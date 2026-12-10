@@ -1,7 +1,7 @@
 """P2 with desk inventory: schedule netting that may carry a long position between buckets.
 
-Same scheduled pieces and costs as P2 (``p2_netting``), plus a cost for holding
-inventory. Each trader's scheduled piece is still filled in its own bucket, but
+Same scheduled pieces and costs as P2 (``p2_netting``). Each trader's scheduled
+piece is still filled in its own bucket, but
 from the desk's book, so the desk position moves by the bucket's net demand.
 The desk may not be short (I >= 0). It trades on the exchange only to keep its
 position inside a band:
@@ -17,23 +17,22 @@ and sells only when sellers leave it above the limit. L is the position limit in
 shares and K the number of closing buckets over which it shrinks to zero, so the
 desk ends every day flat (I(T) = 0). With L = 0 the rule is exactly P2.
 
-Costs per bucket, in dollars (cents / 100):
+Costs per bucket, in dollars (cents / 100), exactly as in P2:
 
     fee              f |x(t)|
     current impact   x(t) G(t),  G(t) = alpha sign(x) sqrt(|x|)
     old impact       x(t) J(t)
-    holding          h I(t)     h = cents per share held for one bucket
 
-The default h is a financing cost: a $100 share at 5% a year over 252 days of 78
-buckets, about 0.025 cents per share per bucket. It is an assumption of this
-variant, not a course parameter; the sweep varies it.
+Holding inventory costs nothing: the course model has no inventory cost and the
+price is constant. The limit L is therefore the only brake on how much the desk
+keeps, and it is the parameter to discuss.
 
 Cost allocation (PROVISIONAL, as in P2): a bucket's exchange cost is charged to
 that bucket's traders on the side the desk traded for (buyers when it buys,
 sellers when it sells), in proportion to their scheduled shares. Exchange cost
-in a bucket with no such traders, and all holding cost, is shared over all of the
-day's traders in proportion to their shares, so trader costs always add up to
-the policy's total.
+in a bucket with no such traders (for example while unwinding at the close) is
+shared over all of the day's traders in proportion to their shares, so trader
+costs always add up to the policy's total.
 
 FEE, ALPHA and the impact memory are read from ``p2_netting`` at call time, so
 the sensitivity runs change them here too.
@@ -46,9 +45,8 @@ from decimal import Decimal
 from src.simulation import OrderSide
 from src.strategies import p2_netting as _p2
 
-HOLDING_COST = 100 * 100 * 0.05 / (252 * 78)  # cents per share per bucket, about 0.0254
 EXCHANGE_KEYS = ("fee_dollars", "current_impact_cost_dollars", "old_impact_cost_dollars")
-COST_KEYS = EXCHANGE_KEYS + ("holding_cost_dollars", "total_cost_dollars")
+COST_KEYS = EXCHANGE_KEYS + ("total_cost_dollars",)
 
 
 def band(t, T, limit, unwind):
@@ -60,12 +58,12 @@ def band(t, T, limit, unwind):
     return limit * min(1.0, (T - t) / unwind)
 
 
-def run_p2_inventory(scenario, reference_price=100.0, limit=5000.0, unwind=6, holding_cost=HOLDING_COST):
-    """Run P2 with a long-only position of at most ``limit`` shares, paying ``holding_cost`` per share per bucket."""
+def run_p2_inventory(scenario, reference_price=100.0, limit=10000.0, unwind=6):
+    """Run P2 with a long-only desk position of at most ``limit`` shares."""
     if not math.isfinite(reference_price) or reference_price <= 0:
         raise ValueError("reference_price must be finite and positive")
-    if limit < 0 or unwind < 0 or holding_cost < 0:
-        raise ValueError("limit, unwind and holding_cost must be non-negative")
+    if limit < 0 or unwind < 0:
+        raise ValueError("limit and unwind must be non-negative")
 
     slots = scenario.orders_by_interval
     T = len(slots)
@@ -125,7 +123,7 @@ def run_p2_inventory(scenario, reference_price=100.0, limit=5000.0, unwind=6, ho
         J = _p2.remaining_impact(t, G)
         g = _p2.signed_impact(x)
         cost = dict(fee_dollars=abs(x) * _p2.FEE / 100, current_impact_cost_dollars=x * g / 100,
-                    old_impact_cost_dollars=x * J / 100, holding_cost_dollars=holding_cost * inventory / 100)
+                    old_impact_cost_dollars=x * J / 100)
         cost["total_cost_dollars"] = math.fsum(cost.values())
 
         payer_side = OrderSide.BUY if x > 0 else OrderSide.SELL if x < 0 else None
@@ -133,7 +131,6 @@ def run_p2_inventory(scenario, reference_price=100.0, limit=5000.0, unwind=6, ho
         if x != 0 and payer_total == 0:
             for k in EXCHANGE_KEYS:
                 shared[k] += cost[k]
-        shared["holding_cost_dollars"] += cost["holding_cost_dollars"]
 
         for (pod, side), quantity in quantities.items():
             q = float(quantity)
@@ -141,7 +138,7 @@ def run_p2_inventory(scenario, reference_price=100.0, limit=5000.0, unwind=6, ho
             filled = min(q, abs(x) * share)
             row = dict(bucket=t + 1, pod_id=pod, trader_type=pod.split("-")[0], side=side.value,
                        quantity=quantity, matched_quantity=q - filled, desk_filled_quantity=filled,
-                       **{k: cost[k] * share for k in EXCHANGE_KEYS}, holding_cost_dollars=0.0)
+                       **{k: cost[k] * share for k in EXCHANGE_KEYS})
             row["total_cost_dollars"] = math.fsum(row[k] for k in EXCHANGE_KEYS)
             trades.append(row)
 
