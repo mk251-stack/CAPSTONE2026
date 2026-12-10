@@ -1,0 +1,31 @@
+{
+  "created_utc": "2026-12-10T07:10:30.621172+00:00",
+  "python": "3.13.18",
+  "arguments": {
+    "replications": 1000,
+    "sensitivity_days": 1000,
+    "first_seed": 1,
+    "reference_price": 100,
+    "output": "results/tables/p1_p2_comparison",
+    "cases": [
+      "baseline",
+      "cv_low",
+      "cv_high"
+    ]
+  },
+  "policies": [
+    "P1",
+    "P2"
+  ],
+  "fee_cents_per_share": 0.3,
+  "impact_coefficient": 0.02,
+  "recovery_buckets": 6,
+  "source_sha256": {
+    "/home/claude/mk251-stack/capstone2026/experiments/p1_experiments.py": "200acf1cb0136474bbfe903864ddeb17bd5a6011ffd77d1643f098acc3ffa658",
+    "src/strategies/p1_baseline.py": "da0d382a6b7b7be0cbcb9c9720bcbe70177d2c6cda1f88d7b2ba2c8d5254e102",
+    "src/simulation/models.py": "c92c1865c5cd03b7bc47a3c54bf8260ae8f69bfd987d21fdb702b6b34d4419d4"
+  },
+  "confidence_interval": "mean +/- 1.96 * sample SD / sqrt(n); approximate 95%",
+  "elapsed_seconds": 81.308814383,
+  "failed_runs": 0
+}
