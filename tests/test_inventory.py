@@ -22,8 +22,8 @@ def test_update_inventory(starting, net_order, external, expected):
 
 def test_matched_orders_feed_inventory_accounting():
     orders = [
-        Order("buyer", 1, OrderSide.BUY, 100),
-        Order("seller", 1, OrderSide.SELL, 40),
+        Order("buy-order", "buyer", 1, OrderSide.BUY, 100),
+        Order("sell-order", "seller", 1, OrderSide.SELL, 40),
     ]
     matches, residuals = match_orders(orders)
     net_order = sum(order.signed_quantity for order in residuals)
