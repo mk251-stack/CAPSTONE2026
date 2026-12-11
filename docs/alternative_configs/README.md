@@ -38,6 +38,15 @@ python -m nbconvert --to notebook --execute --inplace --ExecutePreprocessor.time
 
 When only the experimental P2 definition changes and the validated P1/P3 results remain valid, `python -m experiments.alternative_configs.recompute_p2_variants` replaces the P2 rows on the same fingerprinted scenarios and then the post-processing and notebook commands above should be rerun.
 
+## Figures
+
+All charts in the five configuration notebooks and in `notebooks/p1_p2_p3_model_review.ipynb` are drawn by `experiments/alternative_configs/plots.py`, so they share one style. The module only plots columns that the experiment scripts already computed; it does not change any result.
+
+- Colour always means the policy: P3 blue, P2 orange, P1 gray (reference). The blue/orange pair passes a colour-blind separation check; bar values are printed on the chart, so no figure relies on colour alone.
+- Configurations are told apart by position or panel, never by colour.
+- Headlines and subtitles that state a finding are computed from the data in the figure, so they change if the results change.
+- Every figure is also saved as a PNG for slides: `results/figures/configurations/<overall|C1|C2|C3|C4|model_review>/`.
+
 The notebook artifacts are under `notebooks/configurations/`. Summary CSVs are generated under `results/tables/alternative_configs/`; the repository ignores generated files in `results/tables/`, so they need to be regenerated after cloning. The executed notebooks retain their tables and plots.
 
 P3 is nonconvex. Its constrained variants use scaled multi-start SLSQP and retain a feasible starting plan if local search does not improve it. Feasibility does not imply global optimality; solver status, time, iterations, and feasibility checks are included in the outputs.
