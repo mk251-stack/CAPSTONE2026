@@ -1,0 +1,8 @@
+Metric,P1 – Direct Routing,P2 – Schedule Netting,P3 – Optimization (C4)
+Transaction fees ($/day),"$1,233",$397,$197
+"Market-impact costs, absolute value ($/day)","$3,710","$2,693","$1,128"
+Total cost ($/day),"$4,943","$3,089","$1,325"
+Internal matching (% of client shares),— (none),67.8%,84.0%
+External shares traded (per day),"411,043","132,178","65,693"
+Total shares internally matched (per day),— (none),"139,432","172,675"
+Final inventory (shares),0,0,0
