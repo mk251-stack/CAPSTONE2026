@@ -62,27 +62,6 @@ python -m experiments.p2_experiments --replications 1000 --sensitivity-days 1000
   impact memory of 10 to 0 buckets; it is cheaper on at least 89% of days in every setting.
 * How to re-run everything, what to do when data changes, and how to add P3: `docs/P2_HANDOFF.md`.
 
-## Extension: desk inventory (P2_inv)
+## No desk inventory
 
-`src/strategies/p2_inventory.py` lets the desk carry a long position between
-buckets: never short (I >= 0), at most L shares, shrinking to zero over the last K
-buckets so the desk ends the day flat. Every trader's piece is still filled in its
-own bucket, from the desk's book; the desk buys only when buyers need more than
-it holds and never buys just to hold. Holding costs nothing (the course model has
-no inventory cost). L = 0 is exactly P2.
-
-Baseline case, L = 10,000 shares, K = 6, seeds 1-1,000 (all runner checks passed):
-
-| Policy | Mean $/day | vs P2 | vs P1 | Days cheaper than P2 | Exchange shares/day |
-|---|---:|---:|---:|---:|---:|
-| P2 | 2,991.74 | - | -30% | - | 134,529 |
-| P2_inv | 2,225.93 | -26% | -48% | 96.8% | 76,160 |
-
-Cost falls as L grows to about 20,000 shares (30% below P2) and rises after that,
-because the closing unwind becomes large. Notebook Section 5 has the sweep and figures.
-
-```bash
-python -m experiments.p2_inventory_experiments --sweep --days 1000
-python -m experiments.p2_inventory_experiments --replications 1000 --sensitivity-days 1000 \
-    --output results/tables/p2_inventory_comparison
-```
+P2 never carries inventory: every interval's residual `B - S` goes to the exchange in that interval, so the desk is flat after every interval. Carrying inventory between intervals is P3's job (see `docs/P3_OPTIMIZATION.md`). An earlier long-only inventory variant (P2_inv) was removed so that P2 stays the pure same-interval netting model.

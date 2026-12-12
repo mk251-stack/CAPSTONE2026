@@ -28,11 +28,11 @@ FEE, ALPHA, WEIGHTS, N_INTERVALS = models.FEE, models.ALPHA, models.WEIGHTS, mod
 
 OUT = Path("results/tables/alternative_configs")
 NAMES = {
-    "C1": "Configuration 1: signed inventory, equal-split P2 heuristic",
-    "C1_schedule": "Configuration 1 comparison: schedule-fill P3",
-    "C2": "Configuration 2: nonnegative inventory for P2 and P3",
-    "C3": "Configuration 3: no speculation for P2 and P3",
-    "C4": "Configuration 4: shared no-speculation + absolute impact",
+    "C1": "Configuration 1: original formulation (P3 signed inventory, unrestricted)",
+    "C1_arrival_ref": "Configuration 1 reference: arrival-fill source P3",
+    "C2": "Configuration 2: P3 nonnegative inventory",
+    "C3": "Configuration 3: no speculative external trading",
+    "C4": "Configuration 4: no speculation + absolute combined impact",
 }
 
 
@@ -131,7 +131,9 @@ def normalize_buckets(policy, configuration, scenario, buckets, fill=None):
             external_buy_volume=float(r.get("external_buy_shares", 0.0)),
             external_sell_volume=float(r.get("external_sell_shares", 0.0)),
             external_gross_volume=float(r.get("external_buy_shares", 0.0))+float(r.get("external_sell_shares", 0.0)),
-            external_net_volume=x, internal_match_volume_one_side=float(r.get("matched_shares_one_side", 0.0)))
+            external_net_volume=x, internal_match_volume_one_side=float(r.get("matched_shares_one_side", 0.0)),
+            net_internalized_volume_one_side=0.5 * (filled - (float(r.get("external_buy_shares", 0.0))
+                                                     + float(r.get("external_sell_shares", 0.0)))))
         rows.append(row)
         inventory = inv_end
     return rows
@@ -166,6 +168,9 @@ def daily_metrics(configuration, policy, seed, sha, scenario, rows):
         order_fulfillment_rate=filled/scheduled if scheduled else 1.0,
         unfulfilled_quantity=max(0.0, scheduled-filled),
         internal_matching_volume_one_side=float(d.internal_match_volume_one_side.sum()),
+        net_internalized_volume_one_side=float(d.net_internalized_volume_one_side.sum()),
+        client_gross_volume=filled,
+        max_inventory=float(inv.max()),
         mean_external_trade_volume=float(d.external_gross_volume.mean()),
         solver_status_counts=json.dumps(d.solver_status.value_counts().to_dict()) if "solver_status" in d else "{}",
         solver_seconds=float(d.solve_seconds.sum()) if "solve_seconds" in d else 0.0,
@@ -179,43 +184,24 @@ def run_one_seed(task):
     originals, scenario = generate_schedule(seed, 0.5)
     sha = fingerprint(originals)
     policies = []
-    # P1 remains the source implementation. Experimental P2 carries inventory
-    # by spreading the currently known signed need evenly over remaining slots.
-    b, _ = run_p1(scenario, price)
-    policies.append(("C1", "P1", b, None))
-    b, _ = models.run_p2_carry_heuristic(scenario, price)
-    policies.append(("C1", "P2", b, "schedule"))
-    # Preserve the exact arrival-fill P3 reference and a schedule-fill P3
-    # companion; the latter is the primary P2/P3 comparison for C1.
-    b, _ = run_p3(scenario, price, fill="arrival")
-    policies.append(("C1", "P3", b, "arrival"))
-    # Schedule-fill P3 is a harmonized companion for cross-configuration comparisons.
-    b, _ = run_p3(scenario, price, fill="schedule")
-    policies.append(("C1_schedule", "P3", b, "schedule"))
-    # C2 changes only the shared inventory lower bound for P2/P3.
-    b, _ = models.run_p2_carry_heuristic(scenario, price, nonnegative_inventory=True)
-    policies.append(("C2", "P2", b, "schedule"))
-    b, _ = models.run_p3_variant(scenario, fill="schedule", nonnegative_inventory=True)
-    policies.append(("C2", "P3", b, "schedule"))
-    b, _ = run_p1(scenario, price)
-    policies.append(("C2", "P1", b, None))
-    # The P2 sign rule is redundant: equal-split execution always has the
-    # current known-need sign while retaining the P2 timing heuristic.
-    b, _ = models.run_p2_carry_heuristic(scenario, price, no_speculation=True)
-    policies.append(("C3", "P2", b, "schedule"))
-    b, _ = models.run_p3_variant(scenario, fill="schedule", no_speculation=True)
-    policies.append(("C3", "P3", b, "schedule"))
-    b, _ = run_p1(scenario, price)
-    policies.append(("C3", "P1", b, None))
-    # C4 scores P2 with the absolute objective; its heuristic decisions do not
-    # change because P2 does not optimize impact cost.
-    b, _ = models.run_p2_carry_heuristic(scenario, price, no_speculation=True,
-                                         absolute_impact=True)
-    policies.append(("C4", "P2", b, "schedule"))
-    b, _ = models.run_p3_variant(scenario, fill="schedule", no_speculation=True, absolute_impact=True)
-    policies.append(("C4", "P3", b, "schedule"))
-    b, _ = run_p1(scenario, price)
-    policies.append(("C4", "P1", b, None))
+    # P1: unchanged source direct routing (identical in every configuration).
+    p1, _ = run_p1(scenario, price)
+    # P2: original same-interval netting, I_t = 0. C2/C3 constraints are
+    # automatically satisfied; C4 changes only the reported impact cost.
+    p2, _ = models.run_p2_netting(scenario, price)
+    p2_abs, _ = models.run_p2_netting(scenario, price, absolute_impact=True)
+    # P3 primary: schedule fills (same customer fills as P1/P2).
+    p3_c1, _ = run_p3(scenario, price, fill="schedule")
+    p3_ref, _ = run_p3(scenario, price, fill="arrival")
+    p3_c2, _ = models.run_p3_variant(scenario, fill="schedule", nonnegative_inventory=True)
+    p3_c3, _ = models.run_p3_variant(scenario, fill="schedule", no_speculation=True)
+    p3_c4, _ = models.run_p3_variant(scenario, fill="schedule", no_speculation=True,
+                                     absolute_impact=True)
+    for cfg, p3 in (("C1", p3_c1), ("C2", p3_c2), ("C3", p3_c3), ("C4", p3_c4)):
+        policies.append((cfg, "P1", p1, None))
+        policies.append((cfg, "P2", p2_abs if cfg == "C4" else p2, None))
+        policies.append((cfg, "P3", p3, "schedule"))
+    policies.append(("C1_arrival_ref", "P3", p3_ref, "arrival"))
     for config, policy, buckets, fill in policies:
         rows = normalize_buckets(policy, config, scenario, buckets, fill)
         daily.append(daily_metrics(config, policy, seed, sha, scenario, rows))
@@ -242,21 +228,6 @@ def make_runs(days=100, first_seed=1, price=100.0, workers=1, checkpoint_dir=Non
     return pd.DataFrame(daily), pd.DataFrame(interval), scenarios_sha, time.perf_counter()-started
 
 
-def make_source_p2_reference(days=100, first_seed=1, price=100.0):
-    """Run untouched immediate-netting P2 separately from C1-C4 variants."""
-    rows = []
-    for seed in range(first_seed, first_seed + days):
-        originals, scenario = generate_schedule(seed, 0.5)
-        sha = fingerprint(originals)
-        buckets, _ = run_p2_source(scenario, price)
-        normalized = normalize_buckets("P2", "C1", scenario, buckets)
-        row = daily_metrics("C1", "P2", seed, sha, scenario, normalized)
-        row["configuration"] = "source_reference_P2"
-        row["configuration_name"] = "Source P2: immediate schedule netting"
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
 def validate(daily, intervals, scenarios_sha):
     if daily.scenario_sha256.nunique() != len(scenarios_sha):
         raise AssertionError("Not all policies share the same generated scenario set")
@@ -274,23 +245,25 @@ def validate(daily, intervals, scenarios_sha):
                              ["configuration","policy","seed","interval","inventory_start",
                               "filled_buy_shares","filled_sell_shares","external_net_volume","inventory_end"]].head()
         raise AssertionError(f"Interval inventory conservation failed: {bad}")
-    c2 = intervals.query("configuration == 'C2' and policy in ['P2','P3']")
+    p2 = intervals.query("policy == 'P2'")
+    if (p2.inventory_end.abs() > 1e-9).any() or (p2.inventory_start.abs() > 1e-9).any():
+        raise AssertionError("P2 carried inventory; original P2 must be zero every interval")
+    c2 = intervals.query("configuration == 'C2' and policy == 'P3'")
     if (c2.inventory_end < -5e-4).any():
-        raise AssertionError("C2 P2/P3 nonnegative inventory constraint violated")
+        raise AssertionError("C2 P3 nonnegative inventory constraint violated")
     for name in ("C3", "C4"):
         frame = intervals.query("configuration == @name and policy in ['P2','P3']")
         if (frame.opposite_need_shares > 1e-7).any():
             raise AssertionError(f"{name} P2/P3 has an opposite-need trade")
-    p2_c1 = intervals.query("configuration == 'C1' and policy == 'P2'").set_index(["seed", "interval"])
-    p2_c3 = intervals.query("configuration == 'C3' and policy == 'P2'").set_index(["seed", "interval"])
-    p2_c4 = intervals.query("configuration == 'C4' and policy == 'P2'").set_index(["seed", "interval"])
     path_fields = ["external_net_volume", "inventory_end", "impact_current_state",
                    "impact_historical_state", "fee_cost", "current_impact_cost",
                    "historical_impact_cost"]
-    if not np.allclose(p2_c1[path_fields], p2_c3[path_fields], atol=5e-7, rtol=1e-10):
-        raise AssertionError("C3 no-speculation changed P2 decisions or states despite being redundant")
-    if not np.allclose(p2_c3[path_fields], p2_c4[path_fields], atol=5e-7, rtol=1e-10):
-        raise AssertionError("C4 changed P2 execution or signed impact states")
+    for policy in ("P1", "P2"):
+        base = intervals.query("configuration == 'C1' and policy == @policy").set_index(["seed", "interval"])
+        for name in ("C2", "C3", "C4"):
+            other = intervals.query("configuration == @name and policy == @policy").set_index(["seed", "interval"])
+            if not np.allclose(base[path_fields], other[path_fields], atol=1e-9, rtol=1e-12):
+                raise AssertionError(f"{policy} execution changed between C1 and {name}")
     # Every row's recognized objective reconciles: C4's components are a
     # separate raw signed diagnostic and its objective is fee + absolute impact.
     # P1 remains the signed reference in every configuration. Only P2/P3 use
@@ -339,8 +312,6 @@ def main():
     p.add_argument("--output",default=str(OUT))
     p.add_argument("--workers",type=int,default=4)
     args=p.parse_args()
-    if args.days != 100:
-        print("Note: requested capstone design is 100 days; output records the selected day count.")
     out=Path(args.output); out.mkdir(parents=True,exist_ok=True)
     daily,intervals,scenario_hashes,elapsed=make_runs(
         args.days,args.first_seed,workers=args.workers,checkpoint_dir=out)
@@ -349,15 +320,13 @@ def main():
     daily.to_csv(out/"daily_metrics.csv",index=False)
     intervals.to_csv(out/"interval_results.csv",index=False)
     summarize(daily).to_csv(out/"summary_statistics.csv",index=False)
-    make_source_p2_reference(args.days,args.first_seed).to_csv(
-        out/"p2_source_reference_daily.csv",index=False)
     validate(daily,intervals,scenario_hashes)
     manifest=dict(days=args.days,first_seed=args.first_seed,cv=0.5,price=100.0,
         fee_cents_per_share=FEE,impact_alpha=ALPHA,impact_decay_weights=WEIGHTS.tolist(),
         interval_count=N_INTERVALS,interval_minutes=5,scenario_fingerprints=scenario_hashes,
-        p2_reference="Source src.strategies.p2_netting.run_p2 is untouched and retained as a separate reference. All four experimental configurations use models.run_p2_carry_heuristic: same-interval netting, equal split of known signed need over remaining intervals, terminal inventory zero; C2 adds only I_t>=0, C3/C4 no-speculation is redundant by construction, and C4 changes only reported P2 cost.",
-        p2_source_reference_file="results/tables/alternative_configs/p2_source_reference_daily.csv",
-        p3_reference="C1 arrival-fill P3 is retained as an implementation reference; C1 schedule-fill P3 and C2-C4 use the same scheduled fills as experimental P2 and are the primary policy comparison",
+        p1_reference="Source src.strategies.p1_baseline.run_p1, unchanged and identical in C1-C4",
+        p2_reference="Source src.strategies.p2_netting.run_p2 (same-interval netting, x_t=B_t-S_t, I_t=0) in all configurations; C2/C3 constraints automatically satisfied; C4 changes only the reported cost",
+        p3_reference="C1 = source run_p3 with schedule fills (primary). C1_arrival_ref = source run_p3 with arrival fills (reference only). C2-C4 = constrained SLSQP variants in models.run_p3_variant with schedule fills",
         absolute_impact_formula="C4 P2/P3 only: fee + abs(x * (G + J))/100; P1 remains signed baseline; raw signed components retained as diagnostics",
         solver="SciPy SLSQP with multi-start feasible/local solutions; no global-optimality claim",
         python=platform.python_version(),numpy=np.__version__,pandas=pd.__version__,scipy=scipy.__version__,

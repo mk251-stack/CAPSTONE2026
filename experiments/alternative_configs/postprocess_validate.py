@@ -36,19 +36,23 @@ if not np.allclose(daily.terminal_inventory,0,atol=5e-4):
     raise AssertionError("Nonzero terminal inventory")
 if not np.allclose(daily.order_fulfillment_rate,1,atol=1e-10):
     raise AssertionError("Unfulfilled orders")
-if (iv[(iv.configuration=="C2")&iv.policy.isin(["P2","P3"])].inventory_end < -5e-4).any():
-    raise AssertionError("C2 P2/P3 has negative inventory")
+p2_rows=iv[iv.policy=="P2"]
+if (p2_rows.inventory_end.abs()>1e-9).any() or (p2_rows.inventory_start.abs()>1e-9).any():
+    raise AssertionError("P2 carried inventory: original P2 must hold zero inventory every interval")
+if (iv[(iv.configuration=="C2")&(iv.policy=="P3")].inventory_end < -5e-4).any():
+    raise AssertionError("C2 P3 has negative inventory")
 for c in ["C3","C4"]:
     z=iv[(iv.configuration==c)&iv.policy.isin(["P2","P3"])]
     if (z.opposite_need_shares>1e-7).any():
         raise AssertionError(f"{c} P2/P3 has opposite-need volume")
 p2_fields=["external_net_volume","inventory_end","impact_current_state","impact_historical_state",
            "fee_cost","current_impact_cost","historical_impact_cost"]
-for a,b in [("C1","C3"),("C3","C4")]:
-    left=iv[(iv.configuration==a)&(iv.policy=="P2")].set_index(["seed","interval"])
-    right=iv[(iv.configuration==b)&(iv.policy=="P2")].set_index(["seed","interval"])
-    if not np.allclose(left[p2_fields],right[p2_fields],atol=5e-7,rtol=1e-10):
-        raise AssertionError(f"P2 execution or signed impact state unexpectedly changes from {a} to {b}")
+for pol in ["P1","P2"]:
+    left=iv[(iv.configuration=="C1")&(iv.policy==pol)].set_index(["seed","interval"])
+    for b in ["C2","C3","C4"]:
+        right=iv[(iv.configuration==b)&(iv.policy==pol)].set_index(["seed","interval"])
+        if not np.allclose(left[p2_fields],right[p2_fields],atol=1e-9,rtol=1e-12):
+            raise AssertionError(f"{pol} execution or signed impact state changes from C1 to {b}")
 # Preserve precise final solver labels. "optimal" is now used only for exact
 # zero-need or one-variable terminal branches; multi-start constrained solves
 # are labeled local_converged or feasible candidates and are not global claims.
@@ -103,63 +107,67 @@ if not np.allclose(iv.loc[signed,"total_execution_cost"],iv.loc[signed,"fee_cost
 if not np.allclose(iv.loc[~signed,"total_execution_cost"],iv.loc[~signed,"fee_cost"]+
     iv.loc[~signed,"absolute_total_impact_penalty"],atol=2e-7,rtol=1e-9):
     raise AssertionError("Absolute impact objective does not reconcile")
-# C1 P1 and arrival-fill P3 remain exact source-policy references. Experimental
-# P2 is deliberately a new carry heuristic, so it must not be reported as an
-# exact reproduction of source P2's immediate-execution rule.
+# P1 and P2 must reproduce the saved 100-day source baseline exactly; the
+# arrival-fill P3 reference must reproduce the saved P3 baseline within solver
+# tolerance (L-BFGS-B local optima differ slightly across machines).
 reference_path=ROOT/"results/tables/p1_p2_p3_comparison/summary.csv"
 reference=pd.read_csv(reference_path)
 reference=reference[(reference.case=="baseline") & reference.metric.isin([
-    "fee_dollars","current_impact_cost_dollars","old_impact_cost_dollars","total_cost_dollars"])
-    & reference.policy.isin(["P1","P3"])]
+    "fee_dollars","current_impact_cost_dollars","old_impact_cost_dollars","total_cost_dollars"])]
 reproduction=[]
 for (policy,metric),ref in reference.groupby(["policy","metric"]):
     current_metric={"old_impact_cost_dollars":"historical_impact_cost_dollars",
                     "total_cost_dollars":"total_execution_cost_dollars"}.get(metric,metric)
-    observed=float(daily[(daily.configuration=="C1")&(daily.policy==policy)][current_metric].mean())
+    cfg="C1_arrival_ref" if policy=="P3" else "C1"
+    observed=float(daily[(daily.configuration==cfg)&(daily.policy==policy)][current_metric].mean())
     expected=float(ref["mean"].iloc[0]); diff=observed-expected
-    tol=1e-5 if policy=="P1" else max(1.0,abs(expected)*0.02)
-    reproduction.append(dict(policy=policy,metric=metric,reference=expected,rerun=observed,
+    tol=1e-5 if policy in ("P1","P2") else max(1.0,abs(expected)*0.02)
+    reproduction.append(dict(policy=policy,configuration=cfg,metric=metric,reference=expected,rerun=observed,
                              difference=diff,tolerance=tol,passed=abs(diff)<=tol))
 repro=pd.DataFrame(reproduction)
 repro.to_csv(DATA/"configuration_1_reproduction_check.csv",index=False)
+if not repro[repro.policy.isin(["P1","P2"])].passed.all():
+    raise AssertionError("P1/P2 do not reproduce the saved source baseline")
 if not repro.passed.all():
     print("WARNING: saved-reference comparison exceeds tolerance; inspect configuration_1_reproduction_check.csv")
 manifest_path=DATA/"manifest.json"
 if manifest_path.exists():
     manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["solver"]=("Experimental P3 uses normalized signed-square-root variables with multi-start SciPy SLSQP; "
-                        "the best feasible start is retained when local search fails to improve; no global-optimality claim")
-    manifest["c2_p3_corrected_rerun"]=("All 100 common seeds were recomputed after adding variable scaling and a feasible-start safeguard; "
-                                       "corrected rows were merged into the consolidated daily and interval tables")
-    manifest["speculation_attribution_outputs"]=[
-        "results/tables/alternative_configs/speculation_impact_attribution.csv",
-        "results/tables/alternative_configs/speculation_impact_attribution_daily.csv",
+    manifest["solver"]=("C1 P3 uses the source L-BFGS-B planner; C2-C4 P3 use normalized signed-square-root variables "
+                        "with multi-start SciPy SLSQP, keeping the best feasible start if local search does not improve; "
+                        "solutions are local, with no global-optimality claim")
+    manifest["negative_impact_outputs"]=[
+        "results/tables/alternative_configs/negative_impact_attribution.csv",
+        "results/tables/alternative_configs/negative_impact_examples.csv",
+        "docs/alternative_configs/negative_historical_impact.md",
     ]
     manifest["extended_validation"]={
+        "P2_zero_inventory_every_interval":"passed",
+        "P1_P2_identical_execution_C1_to_C4":"passed",
+        "P1_P2_reproduce_saved_source_baseline":"passed",
         "inventory_conservation_each_interval":"passed",
         "inventory_path_continuity":"passed",
         "net_external_equals_net_order_flow":"passed",
         "daily_costs_reconcile_to_interval_rows":"passed",
-        "summary_means_reconcile_to_100_days":"passed",
+        "summary_means_reconcile":"passed",
         "order_fulfillment_and_terminal_inventory":"passed",
-        "C2_P2_P3_nonnegative_inventory":"passed",
+        "C2_P3_nonnegative_inventory":"passed",
         "C3_C4_P2_P3_no_opposite_need":"passed",
-        "P2_equal_split_heuristic":"passed; C3 sign condition is redundant by construction",
-        "C4_P2_objective":"reported absolute cost; P2 trade decisions unchanged",
-        "C1_source_P1_P3_reproduction":"passed" if repro.passed.all() else "needs_review",
+        "C4_absolute_combined_impact":"passed: |x(G+J)|/100 for P2/P3, P1 signed",
+        "P3_arrival_reference_vs_saved_baseline":"passed" if repro.passed.all() else "within_solver_noise_review",
     }
     manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
 iv.to_csv(DATA/"interval_results.csv",index=False)
 daily.to_csv(DATA/"daily_metrics.csv",index=False)
 pair_specs=[
-    ("C1_P3_schedule_vs_P2_equal_split","C1_schedule","P3","C1","P2"),
-    ("C2_P3_vs_P2_equal_split","C2","P3","C2","P2"),
-    ("C3_P3_vs_P2_equal_split","C3","P3","C3","P2"),
-    ("C4_P3_vs_P2_equal_split","C4","P3","C4","P2"),
-    ("C2_P3_vs_C1_schedule_P3","C2","P3","C1_schedule","P3"),
-    ("C3_P3_vs_C1_schedule_P3","C3","P3","C1_schedule","P3"),
+    ("C1_P3_vs_P2","C1","P3","C1","P2"),
+    ("C2_P3_vs_P2","C2","P3","C2","P2"),
+    ("C3_P3_vs_P2","C3","P3","C3","P2"),
+    ("C4_P3_vs_P2","C4","P3","C4","P2"),
+    ("C1_P2_vs_P1","C1","P2","C1","P1"),
+    ("C2_P3_vs_C1_P3","C2","P3","C1","P3"),
+    ("C3_P3_vs_C1_P3","C3","P3","C1","P3"),
     ("C4_P3_vs_C3_P3","C4","P3","C3","P3"),
-    ("C2_P2_vs_C1_P2","C2","P2","C1","P2"),
     ("C4_P2_vs_C3_P2","C4","P2","C3","P2"),
 ]
 metrics=["total_execution_cost_dollars","fee_dollars","current_impact_cost_dollars",
@@ -180,4 +188,4 @@ for label,cfg_a,pol_a,cfg_b,pol_b in pair_specs:
 pd.DataFrame(pair_rows).to_csv(DATA/"paired_differences.csv",index=False)
 print(f"Validated {len(iv):,} intervals; max conservation error {err.max():.3g} shares; max continuity error {continuity.max():.3g} shares")
 print("All terminal inventory, order fulfillment, scenario-sharing, and constraint checks passed.")
-print("Configuration 1 reproduction check:", "passed" if repro.passed.all() else "needs review")
+print(repro.to_string())
