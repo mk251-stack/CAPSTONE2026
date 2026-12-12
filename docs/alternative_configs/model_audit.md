@@ -1,90 +1,71 @@
 # Model and experiment audit
 
-This note defines the comparison implemented by the four configuration experiments. The reference source files under `src/strategies/` remain unchanged. The experiment code under `experiments/alternative_configs/` implements separate variants.
+This note defines the four-configuration comparison. P1 and P2 run the original source code in `src/strategies/` unchanged. Only P3 changes between configurations; its constrained variants live in `experiments/alternative_configs/models.py`.
 
 ## Common inventory and impact conventions
 
-External buys are positive and sells are negative. After current scheduled customer fills and the desk's external action,
+Exchange buys are positive and sells negative. After the interval's scheduled customer fills and the desk's exchange trade,
 
 ```text
 I_t = I_(t-1) - filled_buy_t + filled_sell_t + x_t
 ```
 
-P2 and P3 use the same current external impact and fee equations: `G_t = alpha * sign(x_t) * sqrt(|x_t|)` cents/share and `fee_t = f*|x_t|/100` dollars. Signed historical impact is `J_t = sum_h ((6-h)/6) G_(t-h)` for the five lags. Signed cost is `fee_t + x_t*(G_t+J_t)/100`. Initial and terminal inventory are zero. No model includes a holding-risk penalty or mark-to-market P&L.
+P2 and P3 charge `G_t = alpha * sign(x_t) * sqrt(|x_t|)` cents/share for the current trade and `fee_t = f*|x_t|/100` dollars, with `f = 0.3` cents/share and `alpha = 0.02`. Historical impact is `J_t = sum_{h=1..5} ((6-h)/6) G_(t-h)`. The signed interval cost is `fee_t + x_t*(G_t+J_t)/100` dollars. Initial and terminal inventory are zero. No model has a holding-risk penalty or mark-to-market P&L.
 
-The current known signed net need at a decision is
+The desk's known signed net execution need when it decides `x_t` is
 
 ```text
-X_t = outstanding known buy quantity - outstanding known sell quantity
-      - inventory after current scheduled customer fills
+X_t = outstanding known buys - outstanding known sells - inventory after this interval's fills
 ```
 
-Orders are revealed at their arrival time and filled on scheduled pieces by deadline in the primary P2/P3 comparison. Opposing orders filled in one interval are matched internally in both policies.
+All three policies fill each order on the same scheduled pieces by its deadline, so the same customer flow arrives at the desk in every interval.
 
 ## P1 direct routing
 
-`src/strategies/p1_baseline.py::run_p1` is unchanged in all four configurations. It externally executes the scheduled pieces in their assigned interval and has no desk inventory carry or internal matching. It keeps the source impact calculations, including current and historical impact.
+`src/strategies/p1_baseline.py::run_p1`, unchanged and identical in all four configurations. Every scheduled piece goes to the exchange in its interval; no internal matching and no inventory. Each trader's piece pays `alpha*q^1.5` current impact. The impact the interval leaves behind is `G_t = alpha*(sqrt(B_t) - sqrt(S_t))`, from gross buys and gross sells.
 
-**PDF discrepancy:** the supplied Baseline Model PDF describes a fees-only P1 pseudocode, but the checked-in P1 implementation also calculates current and historical impact. This experiment preserves the requested source P1 behavior; P1 results reproduce the code rather than the fees-only pseudocode literally.
+**PDF discrepancy:** the supplied Baseline Model PDF shows fees-only P1 pseudocode; the checked-in P1 also charges current and historical impact. The code is kept as is.
 
-## P2 reference implementation and experimental carry heuristic
+## P2 same-interval netting
 
-The source `src/strategies/p2_netting.py::run_p2` combines the scheduled orders in each interval, internally matches `min(B_t,S_t)`, and sends the residual `x_t=B_t-S_t` externally immediately. It sets desk inventory to zero after every interval. This is the source reference, not the P2 policy used in the four matched-assumption experiments.
+`src/strategies/p2_netting.py::run_p2`, unchanged in all four configurations and wrapped by `models.run_p2_netting` only to add diagnostic columns. In each interval the desk matches `min(B_t, S_t)` internally and sends the residual `x_t = B_t - S_t` to the exchange, so `I_t = 0` after every interval. P2 never carries inventory and has no execution heuristic.
 
-For the experiment, a separate **P2 equal-split carry heuristic** extends same-interval netting with a simple execution schedule:
+- **C2:** `I_t >= 0` holds automatically because `I_t = 0`.
+- **C3:** P2's known need in interval t is exactly `B_t - S_t`, and it trades exactly that, so it can never trade against its need. The rule is redundant.
+- **C4:** only the reported impact cost changes, to `|x_t(G_t+J_t)|/100`. The trades are identical to C1-C3.
 
-```text
-X_t = outstanding known signed order quantity - inventory after current fills
-x_t = X_t / N_t, where N_t is the number of intervals remaining
-I_T = 0, enforced by x_T = -inventory after final customer fills
-```
-
-After each new order arrival or scheduled fill, the known need is recomputed and the external trade is split evenly over the remaining intervals. Thus P2 can carry positive or negative inventory between intervals while remaining deterministic and need-aligned. It preserves P2's same-interval matching mechanism but adds the stated equal-split carry rule; it is not claimed to be identical to source P2. P2 does not optimize the cost objective.
-
-The original `run_p2` source policy remains unchanged. Its prior output is regenerated separately as `results/tables/alternative_configs/p2_source_reference_daily.csv` so the old immediate-execution baseline is not confused with the experimental heuristic.
+The validation checks that P2 has zero inventory in every interval, that its trades and impact states are identical in C1-C4, and that its C1 mean costs equal the saved 100-day source baseline in `results/tables/p1_p2_p3_comparison/summary.csv`.
 
 ## P3 rolling optimizer
 
-`src/strategies/p3_optimization.py::run_p3` is unchanged as reference code. Separate experimental P3 variants are in `models.py`. P3 uses the same scheduled customer fills, inventory convention, known orders, deadlines, terminal flatness, and impact memory as experimental P2. At each interval it optimizes remaining external trades using current order knowledge and impact history, applies the first trade, then re-optimizes after later arrivals.
+At every interval P3 plans the remaining exchange trades that deliver its known net need `X_t` by the close, minimising fees plus impact given the impact memory it has already created, executes the first trade, and re-plans after new arrivals. It may carry inventory between intervals.
 
-The P3 objective is nonconvex. Constrained variants use scaled multi-start SLSQP and retain the best feasible starting plan if local search does not improve it. Solver success and feasibility do not establish a global optimum.
+| Configuration | P3 implementation | P3 rule |
+|---|---|---|
+| C1 original | `src/strategies/p3_optimization.py::run_p3(fill="schedule")`, L-BFGS-B | Signed inventory, unrestricted exchange trades |
+| C2 nonnegative | `models.run_p3_variant(nonnegative_inventory=True)`, SLSQP | Every planned inventory prefix `>= 0` |
+| C3 no speculation | `models.run_p3_variant(no_speculation=True)`, SLSQP | Every planned trade has the sign of `X_t` (`x_t*X_t >= 0`), so no trade increases the imbalance |
+| C4 no speculation + absolute impact | `models.run_p3_variant(no_speculation=True, absolute_impact=True)`, SLSQP | C3 rule, and the objective charges `|x_t(G_t+J_t)|/100` |
 
-## Configuration matrix
+The source P3 with arrival fills is also run once (`C1_arrival_ref`) to check reproduction of the saved P3 baseline; it is not used in any comparison.
 
-| Configuration | P1 | Experimental P2 | Experimental P3 | Shared inventory/trading assumptions |
-|---|---|---|---|---|
-| C1: unrestricted reference | Unchanged | Equal-split carry | Rolling optimizer | Signed inventory; terminal flat; no sign restriction |
-| C2: nonnegative | Unchanged | Same equal-split rule with purchases to enforce `I_t >= 0` | Same optimizer with `I_t >= 0` feasibility constraint | Nonnegative inventory after every interval; terminal flat; no no-speculation rule |
-| C3: no speculation | Unchanged | Same equal-split rule | Same optimizer with each planned trade constrained to the current `sign(X_t)` | Signed inventory; terminal flat; every external trade is consistent with known current net need |
-| C4: no speculation + absolute impact | Unchanged | Same equal-split decisions, absolute objective used only for scoring | Same no-speculation optimizer with absolute combined-impact objective | Signed inventory; terminal flat; same sign rule; same absolute-impact cost formula |
+The P3 objective is nonconvex. C2-C4 use scaled multi-start SLSQP and keep the best feasible starting plan if local search does not improve it. Every reported P3 plan is feasible; none is claimed to be globally optimal. Solver status, iterations and time are stored per interval.
 
-### C1 execution-fill companion
+Because no-speculation forces `|x_t| <= |X_t|` for every planned trade whose sum is `X_t`, a C3 trade can neither reverse nor overshoot the need.
 
-The exact source P3 implementation can use arrival-fill. The experiment keeps that C1 arrival-fill P3 row as a source-reproduction reference. Since experimental P2 fills scheduled pieces by deadline, `C1_schedule` runs P3 with the same scheduled fills and is the primary C1 P2/P3 policy comparison. The overall notebook uses P1/P2 rows from C1 plus the schedule-fill P3 companion. It does not mix the arrival-fill row into that matched comparison.
+## C4 absolute combined-impact cost
 
-### C2 nonnegative inventory
-
-The exact same endpoint inventory convention and feasibility check apply to P2 and P3: `I_t` after the external action must be nonnegative. P2 buys enough to remove any deficit created by current fills; P3 constrains each planned inventory prefix to remain nonnegative. No upper inventory cap or no-speculation restriction is added. Both policies close flat.
-
-### C3 no-speculation rule
-
-An external trade is flagged as opposite-need if `x_t * X_t < 0`. In C3/C4 P3 constrains each planned trade to the sign of the current known net need while preserving its ability to choose the timing of that need over remaining intervals. P2's equal-split rule already sets `x_t=X_t/N_t`, so the no-speculation condition is mathematically redundant for P2. It is applied and checked in outputs; it does not remove P2 execution flexibility or change its schedule.
-
-This sign check is a diagnostic policy restriction, not a claim that every counter-direction trade is inappropriate. A trade against currently known need can represent a legitimate inventory decision under other models. Here, inventory has no independent holding-risk penalty, so the experiments test the specific known-need sign rule requested.
-
-### C4 absolute combined-impact cost
-
-P2 and P3 use
+For P2 and P3:
 
 ```text
 C_impact,t = |x_t * (G_t + J_t)| / 100
 total cost = fee_t + C_impact,t
 ```
 
-The current and historical impact states remain signed, and the same five-lag decay remains in place. Signed current/historical cost columns are diagnostics and need not add to the C4 absolute penalty. P3 uses this objective to choose its timing. P2's equal-split decisions do not depend on costs, so C4 changes its reported objective value but not its executions.
+The absolute value is taken of the combined term, not of each component. Signed `G_t`, `J_t` and the five-interval decay are unchanged. The signed current and historical columns are kept as diagnostics; they need not add to the C4 charge. P1 stays on the signed cost.
 
-## Common experiment inputs and audit outputs
+## Inputs and checks
 
-The comparison uses the same 100 generated scenarios (seeds 1–100), trader attributes, zero initial inventory, 78 five-minute intervals, deadlines, $100 reference price, $0.30/share fee, impact parameter `alpha=0.02`, and five-lag memory weights for every policy/configuration. P1 and P3 outputs are retained when only P2 is recomputed, with scenario fingerprints checked against regenerated inputs.
+All runs use the same 100 generated days (seeds 1-100, CV 0.5), 50 traders, 78 five-minute intervals, $100 reference price, fee 0.3 cents/share, `alpha = 0.02` and the same five-lag weights. Scenario fingerprints confirm every policy and configuration saw the same orders.
 
-`run_experiment.py` is the complete reproducible run. `recompute_p2_variants.py` can replace only the P2 rows after a P2-only change while retaining P1/P3 rows with matching fingerprints. `postprocess_validate.py` checks inventory conservation and continuity, common scenarios, order completion, terminal inventory, configuration constraints, daily/interval cost reconciliation, and paired differences. The notebooks include cost components, inventory paths/exposure, external buys/sells/net/gross volume, and current/historical impact-state and cost diagnostics.
+`run_experiment.py` produces the daily and interval tables. `postprocess_validate.py` checks inventory conservation and continuity, zero P2 inventory, the C2 floor and C3/C4 sign rule for P3, order completion, zero terminal inventory, net exchange trades equal net order flow, daily/interval cost reconciliation, the C4 absolute formula, identical P1/P2 execution across configurations, and reproduction of the saved P1/P2/P3 baselines. `analyze_negative_impact.py` produces the historical-impact attribution.

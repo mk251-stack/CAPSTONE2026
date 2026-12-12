@@ -1,4 +1,4 @@
-"""Create five result notebooks for the matched-assumption P1/P2/P3 study."""
+"""Create the result notebooks for the four-configuration P1/P2/P3 study."""
 from pathlib import Path
 import nbformat as nbf
 
@@ -16,7 +16,7 @@ DATA=ROOT/"results/tables/alternative_configs"
 daily=pd.read_csv(DATA/"daily_metrics.csv")
 intervals=pd.read_csv(DATA/"interval_results.csv")
 summary=pd.read_csv(DATA/"summary_statistics.csv")
-speculation=pd.read_csv(DATA/"speculation_impact_attribution.csv")
+attr=pd.read_csv(DATA/"negative_impact_attribution.csv")
 import sys
 sys.path.insert(0,str(ROOT))
 from experiments.alternative_configs import plots
@@ -24,24 +24,18 @@ plots.setup(ROOT, FIG_GROUP)
 COLORS=plots.COLORS
 POLICIES=["P1","P2","P3"]
 def matched_rows(cfg):
-    if cfg=="C1":
-        d=pd.concat([daily[(daily.configuration=="C1")&(daily.policy.isin(["P1","P2"]))],
-                     daily[(daily.configuration=="C1_schedule")&(daily.policy=="P3")]],ignore_index=True)
-        i=pd.concat([intervals[(intervals.configuration=="C1")&(intervals.policy.isin(["P1","P2"]))],
-                     intervals[(intervals.configuration=="C1_schedule")&(intervals.policy=="P3")]],ignore_index=True)
-    else:
-        d=daily[daily.configuration==cfg].copy()
-        i=intervals[intervals.configuration==cfg].copy()
+    d=daily[daily.configuration==cfg].copy()
+    i=intervals[intervals.configuration==cfg].copy()
     d["display_configuration"]=cfg
     i["display_configuration"]=cfg
     return d,i
 '''
 
 CONFIG_TEXT = {
-    "C1": ("Unrestricted inventory", "Both experimental P2 and P3 allow positive and negative inventory and have no no-speculation restriction. The primary C1 P3 row uses the same scheduled customer fills as P2; the exact arrival-fill P3 result is shown separately as a source reference."),
-    "C2": ("Nonnegative inventory", "Experimental P2 and P3 both enforce I_t >= 0 after each interval's external action and close flat. Neither has a no-speculation restriction. P2 buys only as needed to remove a deficit created by current fills."),
-    "C3": ("No speculative external trading", "Both policies allow signed inventory and both obey x_t * X_t >= 0, where X_t is the desk's currently known signed net execution need. The restriction is redundant for equal-split P2; P3 retains timing optimization within the sign rule."),
-    "C4": ("No speculation + absolute combined impact", "C3 constraints plus fee + |x_t(G_t+J_t)|/100 for P2 and P3. Signed G_t, J_t, and memory decay are preserved. P2's rule does not optimize this cost, so C4 changes P2's reported score, not its trades."),
+    "C1": ("Original formulation", "P1 and P2 are the original models. P3 may hold signed (positive or negative) inventory and trade on the exchange without restriction."),
+    "C2": ("Nonnegative inventory", "P3 must keep I_t >= 0 after every interval. P2 already holds zero inventory, so the constraint is automatically satisfied. P1 is unchanged."),
+    "C3": ("No speculative external trading", "P3 may only trade in the direction that reduces its known net execution need X_t (x_t * X_t >= 0). P2 only ever executes the residual net demand of the interval, so the rule is redundant for P2. P1 is unchanged."),
+    "C4": ("No speculation + absolute combined impact", "C3 restrictions plus an impact cost of |x_t(G_t+J_t)|/100 for P2 and P3 (absolute value of the combined term, not of each part). Signed G_t, J_t and the five-interval memory are unchanged. P3 optimizes this cost; P2 changes only its reported cost, not its trades. P1 is unchanged."),
 }
 
 
@@ -51,15 +45,15 @@ def config_nb(cfg):
 
 {description}
 
-## Matched policy definitions
+## Policy definitions
 
-Inventory after each external action is `I_t = I_(t-1) - filled_buy_t + filled_sell_t + x_t`; external buys are positive. All policies use the same orders, initial inventory, deadlines, and impact-memory parameters.
+Inventory after each external action is `I_t = I_(t-1) - filled_buy_t + filled_sell_t + x_t`; exchange buys are positive. All policies use the same 100 order-flow days (seeds 1–100), parameters and deadlines.
 
-- **P1:** unchanged direct-routing source implementation.
-- **Experimental P2:** same-interval internal matching; split the currently known signed net need evenly across the remaining intervals, then force terminal inventory to zero. This is a separate heuristic extension; the original immediate-execution `run_p2` is preserved and reported as a reference.
-- **Experimental P3:** rolling-horizon optimizer using the same fills and feasibility assumptions, with its own optimized timing decisions.
+- **P1:** original direct routing (`src/strategies/p1_baseline.py`), identical in every configuration.
+- **P2:** original same-interval netting (`src/strategies/p2_netting.py`): match buys and sells inside each interval and send `x_t = B_t - S_t` to the exchange, so `I_t = 0` every interval. No inventory carry in any configuration.
+- **P3:** rolling-horizon optimizer that fills the same scheduled pieces as P1/P2 but chooses when to trade the net need on the exchange, so it can carry inventory between intervals. C1 uses the source L-BFGS-B planner; C2–C4 use constrained SLSQP. Solutions are local optima.
 
-All four comparisons use 100 common-random-number days (seeds 1–100). In C1, the exact arrival-fill P3 source result is secondary; the primary P2/P3 comparison uses schedule-fill P3. The supplied baseline PDF's P1 pseudocode is fees-only; the checked-in P1 code also includes impact, and is preserved unchanged. See `docs/alternative_configs/model_audit.md`.
+The supplied baseline PDF's P1 pseudocode is fees-only; the checked-in P1 code also charges impact and is kept unchanged. See `docs/alternative_configs/model_audit.md`.
 '''
     cells=[nbf.v4.new_markdown_cell(md),nbf.v4.new_code_cell(f'FIG_GROUP="{cfg}"\n'+SETUP),
       nbf.v4.new_code_cell(f'''cfg="{cfg}"
@@ -67,7 +61,7 @@ d,i=matched_rows(cfg)
 display(d.groupby("policy")[["total_execution_cost_dollars","fee_dollars","current_impact_cost_dollars","historical_impact_cost_dollars","absolute_total_impact_penalty_dollars","mean_absolute_inventory","peak_absolute_inventory","external_gross_volume","external_net_volume","terminal_inventory"]].agg(["mean","std","min","max"]).round(2))
 display(pd.read_csv(DATA/"paired_differences.csv").query("comparison.str.startswith('{cfg}_')",engine="python")[ ["comparison","metric","mean_difference","ci95_low","ci95_high"] ].query("metric == 'total_execution_cost_dollars'").round(2))
 if cfg=="C1":
-    display(daily[(daily.configuration=="C1")&(daily.policy=="P3")][["total_execution_cost_dollars","historical_impact_cost_dollars","mean_absolute_inventory","peak_absolute_inventory","external_gross_volume"]].mean().to_frame("C1 arrival-fill P3 source reference"))'''),
+    display(daily[(daily.configuration=="C1_arrival_ref")&(daily.policy=="P3")][["total_execution_cost_dollars","historical_impact_cost_dollars","mean_absolute_inventory","peak_absolute_inventory","external_gross_volume"]].mean().to_frame("Reference: source P3 with arrival fills"))'''),
       nbf.v4.new_markdown_cell("## Cost components and daily variation\n\nSigned historical-impact costs can be negative. In C4, the true P2/P3 impact objective is the absolute combined penalty; separate signed components are diagnostics."),
       nbf.v4.new_code_cell('''plots.cost_distributions(d,cfg)
 if cfg=="C4":
@@ -75,10 +69,10 @@ if cfg=="C4":
       nbf.v4.new_markdown_cell("## Inventory trajectory and exposure"),
       nbf.v4.new_code_cell('''plots.inventory_single(i,cfg,1)
 plots.inventory_boxes(d,cfg)
-display(d.groupby("policy")[["minimum_inventory","maximum_inventory","terminal_inventory","negative_inventory_intervals","positive_inventory_intervals"]].mean().round(2))'''),
+display(d.groupby("policy")[["mean_inventory","mean_absolute_inventory","minimum_inventory","maximum_inventory","peak_absolute_inventory","terminal_inventory","negative_inventory_intervals"]].mean().round(2))'''),
       nbf.v4.new_markdown_cell("## External execution volume"),
       nbf.v4.new_code_cell('''plots.trade_pattern(i,1,f" — {plots.CONFIG_NAMES[cfg]}",name="04_trade_pattern_seed1")
-display(d.groupby("policy")[["external_buy_volume","external_sell_volume","external_gross_volume","external_net_volume","intervals_with_external_trading","internal_matching_volume_one_side"]].mean().round(1))'''),
+display(d.groupby("policy")[["external_buy_volume","external_sell_volume","external_gross_volume","external_net_volume","intervals_with_external_trading","internal_matching_volume_one_side","net_internalized_volume_one_side"]].mean().round(1))'''),
       nbf.v4.new_markdown_cell("## Signed impact memory and cost by interval\n\n`G_t` is the current signed impact state; `J_t` is the decayed signed state carried from prior intervals. Negative historical cost is a realized accounting offset, not by itself evidence of speculation."),
       nbf.v4.new_code_cell('''plots.impact_memory(i,1,f" — {plots.CONFIG_NAMES[cfg]}",name="05_impact_memory_seed1")
 plots.mean_impact_profile(i,cfg)'''),
@@ -87,39 +81,38 @@ plots.mean_impact_profile(i,cfg)'''),
 if cfg in ["C3","C4"]:
     display(d.groupby("policy")[["opposite_need_volume","opposite_need_trade_intervals"]].sum())
 if cfg=="C4":
-    print("P2 uses the same equal-split decisions as C3; C4 changes P2 cost scoring only.")
+    print("P2 trades exactly as in C1-C3; C4 changes only its reported impact cost.")
 display(d[d.policy=="P3"][["seed","solver_status_counts","solver_seconds","solver_iterations"]].head())''')]
     if cfg=="C1":
-        cells.insert(2,nbf.v4.new_markdown_cell("**Primary C1 comparison:** the tables and charts below use P1/P2 from C1 and schedule-fill P3 from `C1_schedule`. The exact arrival-fill P3 source output is displayed separately."))
+        cells.insert(2,nbf.v4.new_markdown_cell("All P3 rows fill customer orders on the same schedule as P1/P2. The source P3 with arrival fills is shown once as a reference; it is not used in the comparisons."))
+    if cfg=="C2":
+        cells.insert(2,nbf.v4.new_markdown_cell("P2 holds zero inventory in every interval, so `I_t >= 0` is automatically satisfied and its results equal C1."))
     if cfg=="C3":
-        cells.insert(2,nbf.v4.new_markdown_cell("P2's no-speculation check is redundant by construction: every equal-split trade has the sign of its current known net need. Its C1 and C3 execution path should therefore match exactly."))
+        cells.insert(2,nbf.v4.new_markdown_cell("P2 only executes the interval's residual net demand `B_t - S_t`, which is its known need, so it can never trade against it. Its C3 path equals C1 exactly."))
     if cfg=="C4":
-        cells.insert(2,nbf.v4.new_markdown_cell("P2's C4 execution path is unchanged from C3 because P2 is a fixed heuristic. The absolute-impact objective changes P2's reported cost only."))
-    name=f"P1_P2_P3_Configuration_{cfg[-1]}_{['','Unrestricted_Inventory','Nonnegative_Inventory','No_Speculation','Absolute_Impact'][int(cfg[-1])]}.ipynb"
+        cells.insert(2,nbf.v4.new_markdown_cell("P2's trades are the same as in C1–C3. Only its impact cost changes, to `|x_t(G_t+J_t)|/100`; P3 re-optimizes with that cost."))
+    name=f"P1_P2_P3_Configuration_{cfg[-1]}_{['','Original_Formulation','Nonnegative_Inventory','No_Speculation','Absolute_Impact'][int(cfg[-1])]}.ipynb"
     nbf.write(nbf.v4.new_notebook(cells=cells,metadata={"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}}),OUT/name)
 
 
 def overall_nb():
-    md="""# P1/P2/P3 matched-assumption comparison
+    md="""# P1/P2/P3 comparison across four configurations
 
-The main question is how much the P3 optimizer improves on the P2 equal-split execution heuristic when they have the same inventory permissions and trading restrictions. C1 uses P1/P2 rows from C1 and schedule-fill P3 from `C1_schedule`; C2–C4 compare rows from the matching configuration. The exact arrival-fill P3 source result is retained separately.
+P1 and P2 are the original models in every configuration; only P3's rules change. P2 nets each interval and holds no inventory, so the C2 inventory floor and the C3 no-speculation rule are automatically satisfied for it, and C4 changes only its reported cost. The main question is how much P3's ability to time its exchange trades (and carry inventory) saves over same-interval netting under each set of rules.
 
-The original P1/P2/P3 source implementations remain unchanged. Experimental P2 is a separate schedule-aware carry heuristic that internally nets same-interval orders, splits known signed need evenly over remaining intervals, and closes flat. C4 changes P2's reported cost, not its decisions. C4 P3 optimizes the absolute combined-impact objective. See `docs/alternative_configs/model_audit.md` for assumptions and limits."""
+See `docs/alternative_configs/executive_summary.md` for the findings and `docs/alternative_configs/negative_historical_impact.md` for why P3's historical impact goes negative in C1."""
     cells=[nbf.v4.new_markdown_cell(md),nbf.v4.new_code_cell('FIG_GROUP="overall"\n'+SETUP),
       nbf.v4.new_markdown_cell("## Mean outcomes by policy and configuration"),
       nbf.v4.new_code_cell('''primary=[]; primary_iv=[]
 for cfg in ["C1","C2","C3","C4"]:
     d,i=matched_rows(cfg); primary.append(d); primary_iv.append(i)
 primary=pd.concat(primary,ignore_index=True); primary_iv=pd.concat(primary_iv,ignore_index=True)
-metrics=["total_execution_cost_dollars","fee_dollars","current_impact_cost_dollars","historical_impact_cost_dollars","absolute_total_impact_penalty_dollars","mean_absolute_inventory","peak_absolute_inventory","external_gross_volume","external_net_volume","terminal_inventory"]
+metrics=["total_execution_cost_dollars","fee_dollars","current_impact_cost_dollars","historical_impact_cost_dollars","absolute_total_impact_penalty_dollars","external_gross_volume","internal_matching_volume_one_side","net_internalized_volume_one_side","mean_absolute_inventory","max_inventory","peak_absolute_inventory","terminal_inventory"]
 display(primary.groupby(["display_configuration","policy"])[metrics].mean().round(2))
 paired=pd.read_csv(DATA/"paired_differences.csv")
-display(paired[paired.metric.isin(["total_execution_cost_dollars","historical_impact_cost_dollars","mean_absolute_inventory","peak_absolute_inventory","external_gross_volume"])].round(2))
-display(speculation[["configuration","opposite_need_volume","opposite_share_of_external_volume_pct_ratio_of_means","historical_impact_net","opposite_historical_net","opposite_historical_negative_gross","opposite_share_of_gross_negative_historical_pct"]].round(2))
-source_ref=pd.read_csv(DATA/"p2_source_reference_daily.csv")
-display(source_ref[["total_execution_cost_dollars","mean_absolute_inventory","external_gross_volume"]].mean().to_frame("Untouched source P2: immediate netting"))'''),
-      nbf.v4.new_markdown_cell("## Does optimization lower cost relative to the heuristic?\n\nThe paired estimate is P3 minus P2 on the same seed. Negative values favor P3. C1 uses schedule-fill P3. Confidence intervals are paired 95% intervals across the 100 common scenarios."),
-      nbf.v4.new_code_cell('''pairs=paired[(paired.metric=="total_execution_cost_dollars") & paired.comparison.str.contains("P3.*P2")].copy()
+display(paired[paired.metric.isin(["total_execution_cost_dollars","historical_impact_cost_dollars","mean_absolute_inventory","external_gross_volume"])].round(2))'''),
+      nbf.v4.new_markdown_cell("## How much does P3 save over P2?\n\nPaired estimate: P3 minus P2 on the same day. Negative values favour P3. 95% intervals over the 100 common days."),
+      nbf.v4.new_code_cell('''pairs=paired[(paired.metric=="total_execution_cost_dollars") & paired.comparison.str.contains("P3_vs_P2")].copy()
 plots.paired_advantage(pairs,primary)
 display(pairs[["comparison","n","mean_difference","ci95_low","ci95_high","min_difference","max_difference"]].round(2))'''),
       nbf.v4.new_markdown_cell("## Cost, inventory, and trading volume"),
@@ -130,17 +123,42 @@ plots.external_volume(primary)'''),
       nbf.v4.new_code_cell('''plots.inventory_exposure(primary)
 plots.inventory_paths(primary_iv,1)
 plots.inventory_profile(primary_iv)'''),
-      nbf.v4.new_markdown_cell("## External trade paths and volume"),
+      nbf.v4.new_markdown_cell("## External trade paths"),
       nbf.v4.new_code_cell('''for cfg,tag in [("C1","08a"),("C3","08b")]:
-    plots.trade_pattern(primary_iv[primary_iv.display_configuration==cfg],1,f" — {plots.CONFIG_NAMES[cfg]}",name=f"{tag}_trade_pattern_{cfg}_seed1")
-display(primary.groupby(["display_configuration","policy"])[["external_buy_volume","external_sell_volume"]].mean().round(0))'''),
-      nbf.v4.new_markdown_cell("## Current and historical impact-memory paths"),
+    plots.trade_pattern(primary_iv[primary_iv.display_configuration==cfg],1,f" — {plots.CONFIG_NAMES[cfg]}",name=f"{tag}_trade_pattern_{cfg}_seed1")'''),
+      nbf.v4.new_markdown_cell("## Current and historical impact"),
       nbf.v4.new_code_cell('''for cfg,tag in [("C1","09a"),("C3","09b")]:
     plots.impact_memory(primary_iv[primary_iv.display_configuration==cfg],1,f" — {plots.CONFIG_NAMES[cfg]}",name=f"{tag}_impact_memory_{cfg}_seed1")
 plots.impact_by_config(primary)'''),
-      nbf.v4.new_markdown_cell("## Interpretation and limitations"),
-      nbf.v4.new_markdown_cell("P3 is a nonconvex optimizer and SLSQP results are local, not global, optimality claims. Signed negative historical cost can arise on trades that meet current order needs as well as on opposite-need trades. In C3/C4, only the latter are prohibited; the optimizer still chooses execution timing. C4 signed components are diagnostics and do not sum to its absolute combined-impact penalty. Read the paired cost differences together with inventory paths, gross trading volume, and solver diagnostics.")]
+      nbf.v4.new_markdown_cell("## Limitations\n\nP3 is nonconvex; every P3 result is a local optimum (L-BFGS-B in C1, multi-start SLSQP in C2–C4), not a proven global optimum. Small differences (well under 1% of cost) appear between machines. In C4 the signed components are diagnostics and do not add up to the absolute combined-impact charge.")]
     nbf.write(nbf.v4.new_notebook(cells=cells,metadata={"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}}),OUT/"P1_P2_P3_Overall_Comparison.ipynb")
+
+
+def negative_nb():
+    md="""# Why P3's historical impact goes negative in C1
+
+The historical-impact cost of an interval is `x_t * J_t / 100`, where `J_t` is the decayed signed impact left by the desk's own trades in the previous five intervals. It is negative whenever the desk trades against that leftover impact: selling while its earlier buys still hold the price up, or buying while earlier sells hold it down.
+
+This notebook measures how often each policy does that, splits the amount earned back into need-aligned trades (normal timing) and trades opposite to the known need (speculative), and shows what the C3 rule and the C4 absolute penalty change. The written analysis is `docs/alternative_configs/negative_historical_impact.md`."""
+    cells=[nbf.v4.new_markdown_cell(md),nbf.v4.new_code_cell('FIG_GROUP="negative_impact"\n'+SETUP+'''examples=pd.read_csv(DATA/"negative_impact_examples.csv")
+memory=pd.read_csv(DATA/"memory_definition_check.csv")'''),
+      nbf.v4.new_markdown_cell("## Paid versus earned-back historical impact"),
+      nbf.v4.new_code_cell('''plots.negative_impact_decomposition(attr)
+cols=["configuration","policy","historical_net","historical_positive_gross","historical_negative_gross","aligned_historical_negative","opposite_historical_negative","opposite_share_of_negative_historical_pct","pct_volume_against_J","pct_volume_opposite_need","opposite_reversed_within_5_pct"]
+display(attr[attr.configuration.isin(["C1","C2","C3","C4"])][cols].round(1))'''),
+      nbf.v4.new_markdown_cell("## Where does the opposite-side J come from?\n\nFor need-aligned P3 trades that earn impact back, `J` is split into the part left by earlier opposite-need trades and the part left by earlier need-aligned trades. The first part is a set-up created by speculation; the second is ordinary timing after the need changed sign."),
+      nbf.v4.new_code_cell('''display(attr[attr.policy=="P3"][["configuration","aligned_historical_negative","aligned_negative_from_opp_memory","aligned_negative_from_aligned_memory"]].round(1))'''),
+      nbf.v4.new_markdown_cell("## Representative examples"),
+      nbf.v4.new_code_cell('''plots.negative_impact_examples(examples)
+display(examples.round(2))'''),
+      nbf.v4.new_markdown_cell("## Time of day (C1)"),
+      nbf.v4.new_code_cell('''d,i=matched_rows("C1")
+plots.mean_impact_profile(i,"C1",name="04_impact_cost_by_interval_C1")'''),
+      nbf.v4.new_markdown_cell("## Impact-memory definitions\n\nAll policies use the same weights (5/6 … 1/6 over five intervals) and `J_t` is recomputed exactly from the recorded `G` path. The difference is in `G` itself: P1 records `G_t = α(√B_t − √S_t)` from its gross buys and sells, while P2 and P3 record `G_t = α·sgn(x_t)·√|x_t|` from the single net exchange trade."),
+      nbf.v4.new_code_cell('''display(memory)'''),
+      nbf.v4.new_markdown_cell("## What C4 changes"),
+      nbf.v4.new_code_cell('''plots.combined_impact_sign(attr[attr.configuration.isin(["C1","C2","C3","C4"])])''')]
+    nbf.write(nbf.v4.new_notebook(cells=cells,metadata={"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"}}),OUT/"P3_Negative_Historical_Impact.ipynb")
 
 
 if __name__=="__main__":
@@ -149,4 +167,5 @@ if __name__=="__main__":
     for configuration in CONFIG_TEXT:
         config_nb(configuration)
     overall_nb()
-    print("Created five matched-assumption notebooks:", OUT)
+    negative_nb()
+    print("Created six configuration notebooks:", OUT)

@@ -1,62 +1,58 @@
-# Executive summary: matched-assumption P1/P2/P3 comparison
+# Executive summary: P1, P2 and P3 under four configurations
 
-## Experimental design
+100 simulated trading days (seeds 1–100, CV 0.5), identical order flow for every policy and configuration. P1 (direct routing) and P2 (same-interval netting, zero inventory) are the original models in every configuration; only P3's rules change. All numbers are means per day.
 
-The study uses the same generated orders and trader attributes for 100 days (seeds 1–100), with 78 five-minute intervals, zero initial inventory, common deadlines, a $100 reference price, a $0.30/share fee, alpha 0.02, and the existing five-lag signed impact memory. P1 is unchanged. Source P2/P3 implementations are preserved; the experimental P2 variant is separately identified in `models.py`.
+## Headline
 
-The source P2 executes each interval's net requirement immediately and ends at zero inventory, so it cannot share signed inventory permissions with an inventory-carry optimizer. The matched comparison uses a fixed, deterministic P2 heuristic: internally match same-interval orders, then split the current known signed net need evenly over remaining intervals and close flat. P3 optimizes the external execution timing. C1's primary P3 comparison uses schedule fills, matching P2; the exact arrival-fill source P3 is retained separately.
+- **P2 versus P1:** same-interval netting costs $2,858/day against $4,249/day for direct routing (-33%). P2 is identical in C1–C3; only its reported cost changes in C4.
+- **P3 versus P2:** P3 is cheaper in every configuration: -$1,786/day in C1, -$1,136 in C2, -$1,527 in C3 and -$1,764 in C4 (paired, P3 minus P2). P3 is cheaper on every one of the 100 days in all four configurations.
+- **Rules cost P3 money:** relative to C1, the nonnegative-inventory rule raises P3's cost by $650/day and the no-speculation rule by $259/day.
+- **Negative historical impact is a P3 effect:** in C1 P3's historical-impact cost is -$423/day, against $1,128 for P2 and $628 for P1. P3 makes many small trades opposite to its known need (54 intervals a day, about 151 shares each) that create price pressure, then makes large need-aligned trades into it: $501 of the $524/day it earns back comes from that pattern. With opposite-need trades banned (C3) P3's historical impact is $141/day. See `negative_historical_impact.md`.
 
-The supplied Baseline Model PDF describes fees-only P1 pseudocode, while repository P1 also charges current and historical impact. P1 is preserved unchanged, so results reproduce the code. Full assumptions and the distinction between source P2 and the P2 heuristic are documented in `model_audit.md`.
+## Consolidated comparison
 
-## Mean cost and inventory by matched configuration
+| Config | Policy | Fees $ | Current impact $ | Historical impact $ | Total cost $ | External volume (shares) | Internal matching, same interval (shares) | Mean abs. inventory | Max inventory | Peak abs. inventory | Terminal inventory |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C1 | P1 | $1,233 | $2,387 | $628 | $4,249 | 411,043 | 0 | 0 | 0 | 0 | 0 |
+| C1 | P2 | $397 | $1,333 | $1,128 | $2,858 | 132,178 | 139,432 | 0 | 0 | 0 | 0 |
+| C1 | P3 | $244 | $1,251 | -$423 | $1,072 | 81,298 | 139,432 | 12,996 | 16,877 | 29,653 | 0 |
+| C2 | P1 | $1,233 | $2,387 | $628 | $4,249 | 411,043 | 0 | 0 | 0 | 0 | 0 |
+| C2 | P2 | $397 | $1,333 | $1,128 | $2,858 | 132,178 | 139,432 | 0 | 0 | 0 | 0 |
+| C2 | P3 | $255 | $1,093 | $374 | $1,722 | 85,010 | 139,432 | 8,763 | 21,703 | 21,703 | 0 |
+| C3 | P1 | $1,233 | $2,387 | $628 | $4,249 | 411,043 | 0 | 0 | 0 | 0 | 0 |
+| C3 | P2 | $397 | $1,333 | $1,128 | $2,858 | 132,178 | 139,432 | 0 | 0 | 0 | 0 |
+| C3 | P3 | $199 | $991 | $141 | $1,331 | 66,231 | 139,432 | 12,581 | 16,028 | 27,706 | 0 |
+| C4 | P1 | $1,233 | $2,387 | $628 | $4,249 | 411,043 | 0 | 0 | 0 | 0 | 0 |
+| C4 | P2 | $397 | $1,333 | $1,128 | $3,089 | 132,178 | 139,432 | 0 | 0 | 0 | 0 |
+| C4 | P3 | $197 | $992 | $136 | $1,325 | 65,693 | 139,432 | 12,589 | 16,050 | 28,157 | 0 |
 
-| Configuration | Policy | Mean total cost/day | Mean fees | Mean current impact | Mean historical impact | Mean |I| | Mean peak |I| | Gross external shares/day |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| C1 | P1 | $4,248.69 | $1,233.13 | $2,387.32 | $628.24 | 0 | 0 | 411,043 |
-| C1 | P2 | $1,757.16 | $191.93 | $477.48 | $1,087.75 | 12,209 | 26,304 | 63,976 |
-| C1 | P3 (schedule-fill primary) | $1,072.57 | $243.69 | $1,249.66 | $-420.78 | 13,002 | 29,649 | 81,229 |
-| C2 | P1 | $4,248.69 | $1,233.13 | $2,387.32 | $628.24 | 0 | 0 | 411,043 |
-| C2 | P2 | $2,052.46 | $231.45 | $659.94 | $1,161.07 | 7,654 | 19,177 | 77,149 |
-| C2 | P3 | $1,729.88 | $256.60 | $1,108.38 | $364.90 | 8,946 | 21,835 | 85,533 |
-| C3 | P1 | $4,248.69 | $1,233.13 | $2,387.32 | $628.24 | 0 | 0 | 411,043 |
-| C3 | P2 | $1,757.16 | $191.93 | $477.48 | $1,087.75 | 12,209 | 26,304 | 63,976 |
-| C3 | P3 | $1,328.20 | $198.55 | $984.01 | $145.64 | 12,521 | 27,862 | 66,182 |
-| C4 | P1 | $4,248.69 | $1,233.13 | $2,387.32 | $628.24 | 0 | 0 | 411,043 |
-| C4 | P2 | $1,760.56 | $191.93 | $477.48 | $1,087.75 | 12,209 | 26,304 | 63,976 |
-| C4 | P3 | $1,327.52 | $198.69 | $993.67 | $134.93 | 12,521 | 27,879 | 66,230 |
+In C4 the P2 and P3 totals use `|x(G+J)|`; their signed current and historical columns are diagnostics and do not add up to the total.
 
-## P3 optimizer versus P2 heuristic
+## Paired differences (same days, 95% intervals)
 
-Each paired estimate is P3 minus P2 on the same day and order-flow scenario. Negative cost differences favor P3. For C1, P3 means the schedule-fill companion.
+| Comparison | Mean $/day | 95% CI |
+|---|---:|---:|
+| P2 − P1 | -$1,391 | -$1,514 to -$1,267 |
+| C1: P3 − P2 | -$1,786 | -$1,893 to -$1,679 |
+| C2: P3 − P2 | -$1,136 | -$1,230 to -$1,041 |
+| C3: P3 − P2 | -$1,527 | -$1,623 to -$1,432 |
+| C4: P3 − P2 | -$1,764 | -$1,863 to -$1,666 |
+| P3: C2 − C1 | $650 | $553 to $747 |
+| P3: C3 − C1 | $259 | $218 to $300 |
+| P3: C4 − C3 | -$6 | -$12 to $1 |
+| P2: C4 − C3 (reported cost only) | $231 | $218 to $244 |
 
-| Configuration | Paired cost difference (P3−P2) | 95% paired CI | P3 mean |I| change | P3 gross-volume change |
-|---|---:|---:|---:|---:|
-| C1 | $-684.59 | [$-796.65, $-572.53] | 793 shares | 17,253 shares/day |
-| C2 | $-322.58 | [$-381.89, $-263.27] | 1,292 shares | 8,384 shares/day |
-| C3 | $-428.96 | [$-501.18, $-356.73] | 312 shares | 2,206 shares/day |
-| C4 | $-433.04 | [$-505.72, $-360.36] | 312 shares | 2,254 shares/day |
+## What each configuration does
 
-### Cost components
+- **C1:** P3 keeps signed inventory (mean |inventory| 12,996 shares, peak 29,653) and trades in bursts. 9.4% of its exchange volume goes against its known need.
+- **C2:** P3 may not go short. Its cost rises to $1,722/day; it can hold shares for later buyers but can no longer sell shares before it has them. P2 is unaffected (zero inventory).
+- **C3:** every P3 trade moves toward its need. Cost $1,331/day; P3 still times its trades, so it keeps most of its advantage over P2. P2 is unaffected.
+- **C4:** negative combined impact is charged instead of credited. P2's reported cost rises from $2,858 to $3,089/day with identical trades, because 16.4 of its intervals a day have x(G+J) < 0. P3 re-optimizes and ends at $1,325/day.
 
-- **C1:** P3 minus P2 is $51.76 in fees, $772.18 in current impact, and $-1,508.53 in signed historical impact.
-- **C2:** P3 minus P2 is $25.15 in fees, $448.44 in current impact, and $-796.17 in signed historical impact.
-- **C3:** P3 minus P2 is $6.62 in fees, $506.53 in current impact, and $-942.11 in signed historical impact.
-- **C4:** P3 minus P2 is $6.76 in fees, $516.19 in current impact, and $-952.82 in signed historical impact.
+## Validation
 
-## What each constraint changes
+All checks in `postprocess_validate.py` passed: P2 inventory is zero in every interval; P1 and P2 trades and impact states are identical in C1–C4; P1 and P2 reproduce the saved source baseline exactly; P3 inventory is never negative in C2 and never trades against its need in C3/C4; every order is filled and every day closes flat; net exchange trades equal net order flow; daily costs equal the sum of interval costs; the C4 charge equals |x(G+J)|/100.
 
-- **C2 nonnegative inventory:** both P2 and P3 enforce `I_t >= 0` after every interval's external trade and close flat. P2's mean cost changes by $295.30/day versus C1; P3's cost changes by $657.31/day versus the matched C1 P3. The P3 cost change is paired in `paired_differences.csv`.
-- **C3 no-speculation:** both policies allow signed inventory. P2's no-opposite-need condition is redundant because `x_t=X_t/N_t` by construction; the implementation verifies that C1 and C3 P2 paths match. P3 retains optimized timing while each planned external trade follows the sign of its current known net need.
-- **C4 absolute impact:** both policies use `fee + |x_t(G_t+J_t)|/100`; current and historical states remain signed. P3 uses the objective to select trades. P2 is a fixed heuristic, so its C4 path matches C3 and only its reported cost changes.
-- **P1:** unchanged in all four configurations and shown as a fixed direct-routing reference.
+P3 is nonconvex. C1 uses the source L-BFGS-B planner and C2–C4 use multi-start SLSQP; every plan is feasible but only locally optimal. Reruns on other machines differ by well under 1% of cost.
 
-## Source P2 reference and negative historical impact
-
-The untouched source P2 immediate-netting reference averages $2,858.19/day, with mean absolute inventory 0 and gross external volume 132,178 shares/day. It is reported separately because its zero-carry execution mechanism cannot satisfy the common signed-inventory assumptions of C1/C3/C4.
-For schedule-fill C1 P3, opposite-need trades average 8,210 shares/day and contribute $-27.94/day in gross negative historical cost (5.3% of all gross negative historical contributions). This is descriptive accounting, not a causal proof that the optimizer selected trades primarily to reduce historical cost. Need-aligned trades can also have negative historical cost through timing.
-
-## Limits and artifacts
-
-P3's nonlinear objective is solved locally; the notebook reports feasibility and solver diagnostics without claiming global optimality. The no-speculation sign rule is an explicit modeling choice, not a conclusion that all counter-direction trading is improper. C4 total cost uses an absolute impact penalty, so its signed current/historical columns are diagnostics and should not be summed to reconstruct the objective.
-
-The five notebooks in `notebooks/configurations/` include daily cost distributions, inventory paths and exposure, external buy/sell/net/gross volume, and signed current/historical impact-memory states and costs. `paired_differences.csv` contains seed-paired P3-minus-P2 estimates and 95% confidence intervals. `p2_source_reference_daily.csv` preserves the original source P2 baseline separately.
+Run: 100 days, Python 3.13.18, numpy 2.5.3, scipy 1.18.1, 36 min on 2 workers.

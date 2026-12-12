@@ -6,7 +6,7 @@ beyond means, quantiles and percentages for display.
 
 Colour encodes the policy and nothing else, in every figure:
     P3 rolling optimizer  blue    #257de0
-    P2 equal-split        orange  #f47230
+    P2 same-interval netting  orange  #f47230
     P1 direct routing     gray    #9a9a9a  (reference)
 The blue/orange pair was checked with the dataviz palette validator (CVD and
 normal-vision separation pass). Orange is below 3:1 contrast on white, so bar
@@ -27,15 +27,15 @@ import numpy as np
 from matplotlib.ticker import FuncFormatter
 
 COLORS = {"P1": "#9a9a9a", "P2": "#f47230", "P3": "#257de0"}
-NAMES = {"P1": "P1 direct routing", "P2": "P2 equal-split", "P3": "P3 optimizer"}
+NAMES = {"P1": "P1 direct routing", "P2": "P2 netting", "P3": "P3 optimizer"}
 CONFIGS = ["C1", "C2", "C3", "C4"]
 CONFIG_NAMES = {
-    "C1": "C1 Unrestricted",
+    "C1": "C1 Original",
     "C2": "C2 Nonnegative inventory",
     "C3": "C3 No speculation",
     "C4": "C4 No speculation + |impact|",
 }
-CONFIG_SHORT = {"C1": "C1\nUnrestricted", "C2": "C2\nI ≥ 0", "C3": "C3\nNo spec.",
+CONFIG_SHORT = {"C1": "C1\nOriginal", "C2": "C2\nI ≥ 0", "C3": "C3\nNo spec.",
                 "C4": "C4\nNo spec.\n+ |impact|"}
 INK, INK2, GRID = "#1f1f1f", "#5f5f5f", "#e6e6e6"
 
@@ -215,7 +215,8 @@ def inventory_exposure(primary, name="04_inventory_exposure"):
     axs[0].set_ylabel("Shares")
     fig.legend(handles=_legend_handles(["P2", "P3"]), loc="upper right", ncol=2)
     _finish(fig, name, "How much inventory the desk carries",
-            f"Dot = mean over {primary.seed.nunique()} days, band = middle 50% of days")
+            f"Dot = mean over {primary.seed.nunique()} days, band = middle 50% of days; "
+            "P2 nets every interval, so it never holds inventory")
 
 
 def _paths_panel(ax, df, seed, col, scale=1000, policies=("P2", "P3")):
@@ -236,7 +237,7 @@ def inventory_paths(primary_iv, seed=1, name="05_inventory_paths_seed1"):
         ax.set_xlabel("Five-minute interval")
     fig.legend(handles=_legend_handles(["P2", "P3"]), loc="upper right", ncol=2)
     _finish(fig, name, f"Inventory through one trading day (seed {seed})",
-            "Positive = desk holds shares, negative = desk owes shares; both close flat")
+            "Positive = desk holds shares, negative = desk owes shares; P2 stays at zero, P3 closes flat")
 
 
 def inventory_profile(primary_iv, name="06_inventory_profile"):
@@ -382,7 +383,7 @@ def inventory_single(iv, cfg, seed=1, name="02_inventory_path_seed1"):
     ax.set_ylabel("Inventory (thousand shares)"); ax.set_xlabel("Five-minute interval")
     fig.legend(handles=_legend_handles(["P2", "P3"]), loc="upper right", ncol=2)
     _finish(fig, name, f"{CONFIG_NAMES[cfg]}: inventory through one day (seed {seed})",
-            "P1 routes every order directly and never holds inventory")
+            "P1 and P2 never hold inventory; only P3 carries a position between intervals")
 
 
 def inventory_boxes(d, cfg, name="03_inventory_exposure"):
@@ -413,3 +414,99 @@ def mean_impact_profile(iv, cfg, name="06_impact_cost_by_interval"):
     axs[1].legend(loc="upper left")
     _finish(fig, name, f"{CONFIG_NAMES[cfg]}: impact cost by time of day",
             f"Mean over {iv.seed.nunique()} days for each five-minute interval")
+
+
+# ---------------------------------------------------------------------------
+# Negative historical impact (analyze_negative_impact.py outputs)
+# ---------------------------------------------------------------------------
+
+def negative_impact_decomposition(attr, name="01_historical_impact_decomposition"):
+    """Signed historical cost split into paid, earned back through normal timing,
+    and earned back through speculation (opposite-need trades plus the
+    need-aligned trades made into the impact they created). One row per
+    policy for P1/P2 (identical in every configuration), one per P3 config."""
+    rows = [("P1", "C1", "P1 (all configs)"), ("P2", "C1", "P2 (all configs)")]
+    rows += [("P3", c, f"P3 {CONFIG_NAMES[c]}") for c in CONFIGS]
+    a = attr.set_index(["policy", "configuration"])
+    fig, ax = plt.subplots(figsize=(12, 4.8))
+    y = np.arange(len(rows))[::-1]
+    for yi, (p, c, label) in zip(y, rows):
+        r = a.loc[(p, c)]
+        spec = r.opposite_historical_negative + r.aligned_negative_from_opp_memory
+        timing = min(0.0, r.historical_negative_gross - spec)
+        ax.barh(yi, r.historical_positive_gross, height=0.62, color=COLORS[p], zorder=2)
+        ax.barh(yi, timing, height=0.62, color=mpl.colors.to_rgba(COLORS[p], 0.45), zorder=2)
+        ax.barh(yi, spec, left=timing, height=0.62, color="white", edgecolor=COLORS[p],
+                hatch="////", lw=1.2, zorder=2)
+        ax.scatter([r.historical_net], [yi], marker="D", s=46, color="white", edgecolor=INK, zorder=4)
+        ax.text(r.historical_positive_gross + 25, yi, f"net {_dollars(r.historical_net)}",
+                va="center", fontsize=9.5, color=INK)
+    _zero(ax, "x")
+    ax.set_yticks(y, [r[2] for r in rows])
+    ax.grid(axis="y", visible=False); ax.grid(axis="x", visible=True)
+    ax.xaxis.set_major_formatter(FuncFormatter(_dollars))
+    ax.set_xlabel("Historical-impact cost ($/day): right = paid, left = earned back")
+    sel = a.loc[[(p, c) for p, c, _ in rows]]
+    ax.set_xlim(min(sel.historical_negative_gross.min() * 1.15, -100), sel.historical_positive_gross.max() * 1.3)
+    h = [mpl.patches.Patch(color="#7a7a7a", label="Paid (x·J > 0)"),
+         mpl.patches.Patch(color=mpl.colors.to_rgba("#7a7a7a", 0.45), label="Earned back: normal timing"),
+         mpl.patches.Patch(facecolor="white", edgecolor="#7a7a7a", hatch="////",
+                           label="Earned back: speculation"),
+         mpl.lines.Line2D([], [], marker="D", ls="", mfc="white", mec=INK, label="Net")]
+    ax.legend(handles=h, loc="lower right", fontsize=9.5, frameon=True, facecolor="white", edgecolor="#dddddd")
+    c1 = a.loc[("P3", "C1")]
+    spec1 = -(c1.opposite_historical_negative + c1.aligned_negative_from_opp_memory)
+    _finish(fig, name, "Only P3 earns back more historical impact than it pays",
+            f"C1 P3 earns {_dollars(spec1)}/day through speculation: small trades against its need, "
+            "then large trades into the price pressure they created")
+
+
+def negative_impact_examples(ex, name="02_negative_impact_examples"):
+    labels = {"A_P3_opposite_need_round_trip": "A. P3 trades against its need",
+              "B_P3_aligned_timing": "B. P3 normal timing (need flips)",
+              "C_P2_net_flow_flip": "C. P2 net client flow flips"}
+    keys = [k for k in labels if k in set(ex.example)]
+    fig, axs = plt.subplots(2, len(keys), figsize=(5.0 * len(keys), 6.4), sharex="col")
+    axs = np.atleast_2d(axs)
+    for j, k in enumerate(keys):
+        z = ex[ex.example == k].sort_values("interval")
+        p = z.policy.iloc[0]
+        top, bot = axs[0, j], axs[1, j]
+        top.bar(z.interval, z.external_net_volume / 1000, width=0.7, color=COLORS[p], zorder=2)
+        top.plot(z.interval, z.signed_net_need / 1000, color=INK, lw=1.3, ls="--", marker="o", ms=3,
+                 label="Known net need X")
+        _zero(top)
+        top.set_title(labels[k] + f"\nseed {int(z.seed.iloc[0])}", fontsize=11)
+        bot.plot(z.interval, z.impact_historical_state, color=COLORS[p], lw=2, marker="o", ms=4)
+        _zero(bot)
+        for _, r in z.iterrows():
+            if abs(r.historical_impact_cost) >= 0.5:
+                bot.annotate(_dollars(r.historical_impact_cost), (r.interval, r.impact_historical_state),
+                             textcoords="offset points", xytext=(0, 7), ha="center", fontsize=8, color=INK)
+        lo, hi = bot.get_ylim(); bot.set_ylim(lo, hi + 0.25 * (hi - lo))
+        bot.set_xlabel("Five-minute interval")
+        bot.xaxis.set_major_locator(mpl.ticker.MaxNLocator(integer=True))
+        if j == 0:
+            top.set_ylabel("Exchange trade x\n(thousand shares)")
+            bot.set_ylabel("Historical impact J\n(cents/share)")
+            top.legend(loc="best", fontsize=8.5)
+    _finish(fig, name, "Three ways a trade meets historical impact from the opposite side",
+            "Top: exchange trade (bars) and known net need (dashed). Bottom: J it meets, labelled with x·J/100")
+
+
+def combined_impact_sign(attr, name="03_combined_impact_sign"):
+    """How often x(G+J) is negative, and how much it subtracts, by policy and configuration."""
+    rows = [("P2", c) for c in CONFIGS] + [("P3", c) for c in CONFIGS]
+    a = attr.set_index(["policy", "configuration"])
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.4))
+    for ax, (m, label, fmt) in zip(axs, [
+            ("intervals_combined_negative", "Intervals per day with x(G+J) < 0", lambda v: f"{v:.1f}"),
+            ("combined_negative_gross", "Credit those intervals get under signed cost ($/day)", _dollars)]):
+        t = a[m].unstack(0).reindex(CONFIGS)[["P2", "P3"]]
+        _grouped_bars(ax, t, ["P2", "P3"], fmt=fmt)
+        ax.set_title(label)
+        if m == "combined_negative_gross":
+            ax.yaxis.set_major_formatter(FuncFormatter(_dollars))
+    fig.legend(handles=_legend_handles(["P2", "P3"]), loc="upper right", ncol=2)
+    _finish(fig, name, "P3 stops creating negative combined impact once it is no longer rewarded",
+            "C4 charges these intervals instead of crediting them; P2 cannot change its trades, so its cost rises by twice the credit")

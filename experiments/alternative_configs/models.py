@@ -319,113 +319,36 @@ def run_p3_variant(scenario, *, fill="schedule", no_speculation=False,
             **{k: v*w for k,v in totals.items()}))
     return buckets, trades
 
-def run_p2_carry_heuristic(scenario, reference_price=100.0, *, fill="schedule",
-                          nonnegative_inventory=False, no_speculation=False,
-                          absolute_impact=False):
-    """P2 same-interval matching with equal-split external execution and carry.
+def run_p2_netting(scenario, reference_price=100.0, *, absolute_impact=False):
+    """Original P2 (same-interval netting, zero inventory) with C1-C4 diagnostics.
 
-    P2's original ``run_p2`` immediately executes the per-bucket residual and
-    therefore fixes inventory at zero. To compare P2 and P3 with the same
-    inventory permissions, this experimental variant preserves same-bucket
-    internal matching, but spreads the currently known signed net execution
-    need evenly across the remaining intervals. Its target is terminal flat;
-    C1/C3/C4 have no intermediate inventory cap. C2 floors inventory at zero
-    by buying any shortfall immediately. This is a deterministic heuristic,
-    not an optimizer; C4 changes its scored cost but not its trade choices.
+    Execution decisions come unchanged from ``src.strategies.p2_netting.run_p2``:
+    each interval nets its scheduled buys and sells and sends x_t = B_t - S_t to
+    the exchange, so I_t = 0 after every interval. The C2 inventory floor and
+    the C3 no-speculation rule are satisfied automatically. C4 changes only the
+    reported impact cost to |x_t (G_t + J_t)| / 100; the trades are identical.
     """
-    if not math.isfinite(reference_price) or reference_price <= 0:
-        raise ValueError("reference_price must be finite and positive")
-    if fill != "schedule":
-        raise ValueError("The experimental P2 carry heuristic uses schedule fill")
-
-    T = len(scenario.orders_by_interval)
-    orders = original_orders(scenario)
-    arriving = defaultdict(list)
-    for order in orders:
-        arriving[order.arrival].append(order)
-    known, remaining = {}, {}
-    inventory = 0.0
-    impacts, buckets, trades = [], [], []
-
-    for t in range(T):
-        for order in arriving.get(t, ()):
-            known[order.order_id] = order
-            remaining[order.order_id] = order.quantity
-
-        due = {}
-        for oid, left in remaining.items():
-            if left <= 0:
-                continue
-            order = known[oid]
-            quantity = min(left, order.pieces.get(t, Decimal(0)))
-            if t == order.deadline:
-                quantity = left
-            if quantity > 0:
-                due[oid] = quantity
-
-        buy = math.fsum(float(q) for oid, q in due.items() if known[oid].side is OrderSide.BUY)
-        sell = math.fsum(float(q) for oid, q in due.items() if known[oid].side is OrderSide.SELL)
-        matched = min(buy, sell)
-        inventory_start = inventory
-        inventory_after_fills = inventory_start + sell - buy
-        for oid, quantity in due.items():
-            remaining[oid] -= quantity
-
-        outstanding = math.fsum(
-            float(left) if known[oid].side is OrderSide.BUY else -float(left)
-            for oid, left in remaining.items()
-        )
-        known_net_need = outstanding - inventory_after_fills
-        n_remaining = T - t
-        external_x = known_net_need / n_remaining
-        if nonnegative_inventory:
-            external_x = max(external_x, -inventory_after_fills)
-        if no_speculation and external_x * known_net_need < -1e-7:
-            raise AssertionError("Equal-split P2 heuristic produced an opposite-need trade")
-
-        if t == T - 1:
-            # All remaining known orders are due now; force exact terminal flatness.
-            external_x = -inventory_after_fills
-        inventory = inventory_after_fills + external_x
-        if abs(inventory) < 1e-9:
-            inventory = 0.0
-        if nonnegative_inventory and inventory < -3e-4:
-            raise AssertionError(f"P2 nonnegative inventory violated at bucket {t+1}: {inventory}")
-
-        J = p1_baseline.remaining_impact(t, impacts)
-        g = p2_netting.signed_impact(external_x)
-        fee = abs(external_x) * FEE / 100
-        current = external_x * g / 100
-        historical = external_x * J / 100
+    source_buckets, _ = p2_netting.run_p2(scenario, reference_price)
+    buckets = []
+    for row in source_buckets:
+        r = dict(row)
+        B, S = float(r["scheduled_buy_shares"]), float(r["scheduled_sell_shares"])
+        x = float(r["external_buy_shares"]) - float(r["external_sell_shares"])
+        current = float(r["current_impact_cost_dollars"])
+        historical = float(r["old_impact_cost_dollars"])
+        fee = float(r["fee_dollars"])
         signed_impact = current + historical
         abs_penalty = abs(signed_impact)
-        total = fee + (abs_penalty if absolute_impact else signed_impact)
-        impacts.append(g)
-
-        slot = scenario.orders_by_interval[t]
-        scheduled_buy = math.fsum(float(o.quantity) for o in slot if o.side is OrderSide.BUY)
-        scheduled_sell = math.fsum(float(o.quantity) for o in slot if o.side is OrderSide.SELL)
-        buckets.append(dict(
-            bucket=t+1, scheduled_buy_shares=scheduled_buy, scheduled_sell_shares=scheduled_sell,
-            filled_buy_shares=buy, filled_sell_shares=sell, matched_shares_one_side=matched,
-            external_buy_shares=max(external_x, 0.0), external_sell_shares=max(-external_x, 0.0),
-            desk_inventory_start=inventory_start, desk_inventory_end=inventory,
-            inventory_after_order_fills=inventory_after_fills, known_net_need=known_net_need,
-            new_impact=g, old_impact=J, combined_impact_cents=g+J,
-            reference_value_dollars=(scheduled_buy+scheduled_sell)*reference_price,
-            fee_dollars=fee, current_impact_cost_dollars=current,
-            old_impact_cost_dollars=historical, signed_impact_cost_dollars=signed_impact,
-            absolute_total_impact_penalty_dollars=abs_penalty, total_cost_dollars=total,
-            solve_seconds=0.0, solver_status="equal_split_heuristic", solver_iterations=0,
-            external_trade_x=external_x, speculative_shares=(abs(external_x)
-                if external_x*known_net_need < -1e-8 else 0.0),
-            opposite_need=bool(external_x*known_net_need < -1e-8),
-            nonnegative_inventory=nonnegative_inventory,
-        ))
-
-    if any(left != 0 for left in remaining.values()):
-        raise AssertionError("P2 carry heuristic left scheduled orders unfilled")
-    if abs(inventory) > 5e-4:
-        raise AssertionError(f"P2 carry heuristic terminal inventory nonzero: {inventory}")
-
-    return buckets, trades
+        r.update(
+            filled_buy_shares=B, filled_sell_shares=S,
+            desk_inventory_start=0.0, desk_inventory_end=0.0,
+            inventory_after_order_fills=S - B, known_net_need=B - S,
+            combined_impact_cents=float(r["new_impact"]) + float(r["old_impact"]),
+            signed_impact_cost_dollars=signed_impact,
+            absolute_total_impact_penalty_dollars=abs_penalty,
+            total_cost_dollars=fee + (abs_penalty if absolute_impact else signed_impact),
+            solve_seconds=0.0, solver_status="no_solver_netting", solver_iterations=0,
+            external_trade_x=x, speculative_shares=0.0, opposite_need=False,
+        )
+        buckets.append(r)
+    return buckets, []
