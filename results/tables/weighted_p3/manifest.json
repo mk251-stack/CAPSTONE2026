@@ -1,0 +1,49 @@
+{
+  "scenarios": {
+    "S1_impact_focused": 0.0,
+    "S2_impact_prioritized": 0.25,
+    "S3_balanced": 0.5,
+    "S4_fee_prioritized": 0.75,
+    "S5_fee_focused": 1.0
+  },
+  "planner_weights": {
+    "S1_impact_focused": {
+      "fee_weight": 0.0,
+      "impact_weight": 1.0
+    },
+    "S2_impact_prioritized": {
+      "fee_weight": 1.0,
+      "impact_weight": 0.035122238460536276
+    },
+    "S3_balanced": {
+      "fee_weight": 1.0,
+      "impact_weight": 0.011707412820178759
+    },
+    "S4_fee_prioritized": {
+      "fee_weight": 1.0,
+      "impact_weight": 0.0039024709400595865
+    },
+    "S5_fee_focused": {
+      "fee_weight": 1.0,
+      "impact_weight": 0.0
+    }
+  },
+  "reference_values": {
+    "fee_utopia": 191.92822529077847,
+    "fee_nadir": 197.08594241396906,
+    "impact_utopia": 1128.0824281946623,
+    "impact_nadir": 1568.633829465899,
+    "fee_utopia_from": "S5_fee_focused",
+    "impact_utopia_from": "S1_impact_focused",
+    "days": 100,
+    "cv": 0.5,
+    "elapsed_seconds": 395.4,
+    "fee_range": 5.157717123190594,
+    "impact_range": 440.5514012712367
+  },
+  "days": 100,
+  "cv": 0.5,
+  "seeds": "1-100",
+  "constraints": "C4: schedule fills, no speculation, |x(G+J)| impact",
+  "weighted_stage_seconds": 2015.2
+}
