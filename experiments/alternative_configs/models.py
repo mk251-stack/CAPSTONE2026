@@ -41,8 +41,18 @@ def _leading(v, weights=WEIGHTS):
     return out
 
 
-def _objective_and_gradient(z, j_hist, fee=FEE, alpha=ALPHA, absolute_impact=False):
-    """P3 planning objective in signed-square-root coordinates, in cents."""
+def _objective_and_gradient(z, j_hist, fee=FEE, alpha=ALPHA, absolute_impact=False,
+                            fee_weight=1.0, impact_weight=1.0):
+    """P3 planning objective in signed-square-root coordinates, in cents.
+
+    ``fee_weight`` and ``impact_weight`` scale the fee and impact terms (the
+    weighted-objective study); both 1.0 reproduce the original objective.
+    """
+    if fee_weight != 1.0 or impact_weight != 1.0:
+        v_f, g_f = float(np.sum(fee * z * z)), 2 * fee * z
+        v_t, g_t = _objective_and_gradient(z, j_hist, fee, alpha, absolute_impact)
+        return (fee_weight * v_f + impact_weight * (v_t - v_f),
+                fee_weight * g_f + impact_weight * (g_t - g_f))
     a = z * np.abs(z)
     lag = _lagged(z)
     combined = j_hist + alpha * z + alpha * lag
@@ -60,7 +70,7 @@ def _objective_and_gradient(z, j_hist, fee=FEE, alpha=ALPHA, absolute_impact=Fal
 
 
 def _solve_plan(X, j_hist, *, no_speculation=False, inventory_floor=None,
-                absolute_impact=False, warm=None):
+                absolute_impact=False, warm=None, fee_weight=1.0, impact_weight=1.0):
     """Solve an analysis variant of P3's rolling plan.
 
     `inventory_floor[k]` is the inventory before external trades from the
@@ -146,16 +156,16 @@ def _solve_plan(X, j_hist, *, no_speculation=False, inventory_floor=None,
         if feasible0:
             objective0 = float(_objective_and_gradient(
                 np.sqrt(np.abs(x0)) * np.sign(x0), j_hist,
-                absolute_impact=absolute_impact)[0])
+                absolute_impact=absolute_impact, fee_weight=fee_weight, impact_weight=impact_weight)[0])
             if best is None or objective0 < best[0]:
                 best = (objective0, x0, "feasible_start")
     total_iterations = 0
     statuses = []
     for u0 in starts:
         res = minimize(
-            lambda u: _objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact)[0] / cost_scale,
+            lambda u: _objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact, fee_weight=fee_weight, impact_weight=impact_weight)[0] / cost_scale,
             u0,
-            jac=lambda u: _objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact)[1] * qroot / cost_scale,
+            jac=lambda u: _objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact, fee_weight=fee_weight, impact_weight=impact_weight)[1] * qroot / cost_scale,
             method="SLSQP", bounds=bounds, constraints=constraints,
             options={"maxiter": 700, "ftol": 2e-9, "disp": False},
         )
@@ -170,7 +180,7 @@ def _solve_plan(X, j_hist, *, no_speculation=False, inventory_floor=None,
             feasible = feasible and bool(np.min(np.asarray(inventory_floor) + np.cumsum(x)) >= -2e-4)
         if not feasible:
             continue
-        objective = float(_objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact)[0])
+        objective = float(_objective_and_gradient(qroot*u, j_hist, absolute_impact=absolute_impact, fee_weight=fee_weight, impact_weight=impact_weight)[0])
         if best is None or objective < best[0]:
             best = (objective, x, "local_converged" if res.success else "feasible_local_candidate")
 
@@ -201,7 +211,8 @@ def _solve_plan(X, j_hist, *, no_speculation=False, inventory_floor=None,
 
 
 def run_p3_variant(scenario, *, fill="schedule", no_speculation=False,
-                   nonnegative_inventory=False, absolute_impact=False):
+                   nonnegative_inventory=False, absolute_impact=False,
+                   fee_weight=1.0, impact_weight=1.0):
     """Run separate P3 variant, returning reference-compatible bucket/trade rows."""
     if fill not in ("arrival", "schedule"):
         raise ValueError("fill must be arrival or schedule")
@@ -266,7 +277,8 @@ def run_p3_variant(scenario, *, fill="schedule", no_speculation=False,
             warm = previous_plan[1:]
         tic = time.perf_counter()
         plan, status, nit, _ = _solve_plan(X, j_hist, no_speculation=no_speculation,
-            inventory_floor=inv_floor, absolute_impact=absolute_impact, warm=warm)
+            inventory_floor=inv_floor, absolute_impact=absolute_impact, warm=warm,
+            fee_weight=fee_weight, impact_weight=impact_weight)
         solve_seconds = time.perf_counter() - tic
         previous_plan = plan
         x = float(plan[0])

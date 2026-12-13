@@ -1,0 +1,13 @@
+{
+  "fee_utopia": 191.92822529077847,
+  "fee_nadir": 197.08594241396906,
+  "impact_utopia": 1128.0824281946623,
+  "impact_nadir": 1568.633829465899,
+  "fee_utopia_from": "S5_fee_focused",
+  "impact_utopia_from": "S1_impact_focused",
+  "days": 100,
+  "cv": 0.5,
+  "elapsed_seconds": 395.4,
+  "fee_range": 5.157717123190594,
+  "impact_range": 440.5514012712367
+}
